@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import time
 from datetime import date
 from typing import Any, Protocol
 
@@ -192,25 +193,30 @@ class TokenPages:
 class SessionPages:
     """Pages through the web app's internal API with a stored session cookie.
 
-    Page bodies live in two forms: ``description_binary`` (the Yjs document
-    the collaborative editor loads) and ``description_html``. The web editor
-    never PATCHes HTML: it syncs Yjs updates to the live server, which stores
-    all three formats through ``PATCH .../pages/<id>/description/``. This
-    backend writes that same payload, with the Yjs binary produced by the
-    instance's own live server (``POST /live/convert-document/``), so the
-    editor loads exactly what was written. A write to the HTML alone would be
-    ignored by the editor, which prefers a non-empty binary.
+    A page's body and title live in a Yjs document (``description_binary``, with
+    ``default`` and ``title`` fragments) that Plane's live server holds in memory
+    while anyone has the page open, and saves itself. Writes therefore join the
+    page's collaboration session like another editor (``live_doc.write_page``):
+    open editors see the change at once and the live server saves it. The body's
+    Yjs form comes from the instance's own converter (``/live/convert-document/``).
+    When the live server cannot be reached, the same change is applied to the
+    stored document and written through ``PATCH .../description/`` instead.
+    Either way the saved document is read back and compared (ADR-0007).
     """
 
     mode = "session"
     convert_path = "/live/convert-document/"
 
+    persist_timeout = 30.0
+
     def __init__(self, stored: Any) -> None:
         from planecli.session import SessionClient
 
         self.client = SessionClient(stored)
+        self.stored = stored
         self.workspace = stored.workspace
         self.base_url = stored.base_url
+        self._user_id: str | None = None
 
     def _pages(self, project_id: str | None, page_id: str | None = None) -> str:
         if not project_id:
@@ -280,30 +286,129 @@ class SessionPages:
             raise APIError("the live server returned no editor document for the content.")
         return data
 
-    async def _write_body(self, project_id: str | None, page_id: str, html: str) -> None:
-        converted = await self._run(self._convert, html)
-        payload = {
-            "description_binary": converted["description_binary"],
-            "description_html": html,
-            "description_json": converted.get("description_json"),
-        }
+    def _description(self, project_id: str | None, page_id: str) -> str:
+        return self._pages(project_id, page_id) + "description/"
+
+    async def _stored_doc(self, project_id: str | None, page_id: str) -> tuple[Any, bytes]:
+        from pycrdt import Doc
+
+        data = await self._run(self.client.get_bytes, self._description(project_id, page_id))
+        doc = Doc()
+        if data:
+            doc.apply_update(data)
+        return doc, data
+
+    async def _write(
+        self, project_id: str | None, page_id: str, name: str | None, html: str | None
+    ) -> None:
+        from planecli.api.live_doc import LiveServerUnavailable, write_page
+
+        page = await self.get_page(project_id, page_id)
+        if page.get("is_locked"):
+            raise APIError("the document is locked; unlock it in Plane first.")
+        if page.get("archived_at"):
+            raise APIError("the document is archived; restore it in Plane first.")
+        converted = await self._run(self._convert, html) if html is not None else None
+        body = base64.b64decode(converted["description_binary"]) if converted else None
+
+        if self._user_id is None:
+            self._user_id = (await self._run(self.client.get, "/api/users/me/"))["id"]
         try:
-            await self._run(
-                self.client.patch, self._pages(project_id, page_id) + "description/", payload
+            result = await asyncio.to_thread(
+                write_page,
+                base_url=self.base_url,
+                workspace=self.workspace,
+                project_id=project_id,
+                page_id=page_id,
+                user_id=self._user_id,
+                cookie=f"{self.stored.cookie_name}={self.stored.cookie_value}",
+                body_update=body,
+                title=name,
             )
+        except LiveServerUnavailable as e:
+            from loguru import logger
+
+            logger.warning(
+                "Live server unreachable ({}); writing to the stored document instead. "
+                "An editor open on this page right now could overwrite the change.",
+                e,
+            )
+            await self._write_stored(project_id, page_id, page, name, html, converted, body)
+            return
+        if name is not None:
+            # The live server copies the title fragment to the page name on its own;
+            # setting it here too makes the new name visible at once.
+            await self._run(self.client.patch, self._pages(project_id, page_id), {"name": name})
+        await self._await_persisted(
+            project_id,
+            page_id,
+            body=result.body if body is not None else None,
+            title=result.title if name is not None else None,
+        )
+
+    async def _await_persisted(
+        self, project_id: str | None, page_id: str, *, body: Any, title: Any
+    ) -> None:
+        """Wait until the saved document holds what the live server acknowledged."""
+        from planecli.api.live_doc import fragment_tree
+
+        deadline = time.monotonic() + self.persist_timeout
+        while True:
+            doc, _ = await self._stored_doc(project_id, page_id)
+            if (body is None or fragment_tree(doc, "default") == body) and (
+                title is None or fragment_tree(doc, "title") == title
+            ):
+                return
+            if time.monotonic() >= deadline:
+                raise APIError(
+                    "the live server accepted the change but the saved document does not "
+                    f"hold it after {self.persist_timeout:.0f}s. Someone may be editing the "
+                    "page; check it in Plane."
+                )
+            await asyncio.sleep(1.0)
+
+    async def _write_stored(
+        self,
+        project_id: str | None,
+        page_id: str,
+        page: dict[str, Any],
+        name: str | None,
+        html: str | None,
+        converted: dict[str, Any] | None,
+        body: bytes | None,
+    ) -> None:
+        """Fallback: apply the change to the stored Yjs document and PATCH it back."""
+        from planecli.api.live_doc import replace_content
+
+        doc, data = await self._stored_doc(project_id, page_id)
+        if not data and body is None:
+            # Never opened in the editor: no stored document yet. Build the body from
+            # the HTML, or a title-only write would leave the editor an empty page.
+            body = base64.b64decode(
+                (await self._run(self._convert, page.get("description_html") or "<p></p>"))[
+                    "description_binary"
+                ]
+            )
+        replace_content(doc, body, name)
+        state = doc.get_update()
+        payload: dict[str, Any] = {"description_binary": base64.b64encode(state).decode()}
+        if html is not None and converted is not None:
+            payload["description_html"] = html
+            payload["description_json"] = converted.get("description_json")
+        try:
+            await self._run(self.client.patch, self._description(project_id, page_id), payload)
         except APIError as e:
             if "PAGE_LOCKED" in e.message:
                 raise APIError("the document is locked; unlock it in Plane first.")
             if "PAGE_ARCHIVED" in e.message:
                 raise APIError("the document is archived; restore it in Plane first.")
             raise
-        # ADR-0007: the editor shows the binary, so prove the stored binary is ours.
-        stored = await self._run(
-            self.client.get_bytes, self._pages(project_id, page_id) + "description/"
-        )
-        if stored != base64.b64decode(converted["description_binary"]):
+        if name is not None:
+            await self._run(self.client.patch, self._pages(project_id, page_id), {"name": name})
+        stored = await self._run(self.client.get_bytes, self._description(project_id, page_id))
+        if stored != state:
             raise APIError(
-                "the document body was not saved (the stored editor document differs). "
+                "the document was not saved (the stored editor document differs). "
                 "The page may be open and being edited in Plane right now."
             )
 
@@ -311,23 +416,20 @@ class SessionPages:
         self, project_id: str | None, name: str, html: str | None
     ) -> dict[str, Any]:
         # The create view stores description_binary without base64-decoding it,
-        # so create with the title only and write the body through /description/.
+        # so create with the title only and write the body like an edit.
         page = await self._run(
             self.client.post,
             self._pages(project_id),
             {"name": name, "description_html": "<p></p>"},
         )
         if html:
-            await self._write_body(project_id, page["id"], html)
+            await self._write(project_id, page["id"], None, html)
         return await self.get_page(project_id, page["id"])
 
     async def update_page(
         self, project_id: str | None, page_id: str, name: str | None, html: str | None
     ) -> dict[str, Any]:
-        if name is not None:
-            await self._run(self.client.patch, self._pages(project_id, page_id), {"name": name})
-        if html is not None:
-            await self._write_body(project_id, page_id, html)
+        await self._write(project_id, page_id, name, html)
         page = await self.get_page(project_id, page_id)
         if name is not None and page.get("name") != name:
             raise APIError(

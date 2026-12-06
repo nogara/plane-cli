@@ -327,9 +327,12 @@ planecli session logout -w WORKSPACE | --all
 - Only the session cookie is kept, in `~/.plane_sessions` (mode 0600, one entry per
   workspace slug). No command prints it.
 - An expired session fails with exit 2 and the `session login` command to re-run.
-- Writes go through the same endpoint Plane's collaborative editor saves through, so
-  the change shows in the web editor. A page open in someone's editor at that moment
-  can overwrite the write with their next edit; the CLI reports a mismatch when it sees one.
+- Writes join the page's live collaboration session like another editor: anyone with
+  the page open sees the change at once, and it is not lost to their next edit. With an
+  editor open, a write waits up to ~15 s for Plane to save it. If the live server is
+  unreachable the CLI writes to the stored page instead and warns that an open editor
+  could overwrite it.
+- Locked or archived pages are refused.
 - Session mode reaches project pages only (`-p` is required).
 
 ## Comments

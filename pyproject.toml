@@ -29,6 +29,8 @@ dependencies = [
     "loguru>=0.7",
     "markdownify>=1.2.3",
     "markdown-it-py>=3.0",
+    "pycrdt>=0.12",
+    "websockets>=13",
 ]
 
 [project.scripts]
