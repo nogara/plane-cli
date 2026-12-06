@@ -139,16 +139,15 @@ def _enrich_comment(data: dict, members_map: dict[str, str] | None = None) -> di
         resolved = members_map.get(actor) if members_map else None
         data["actor_name"] = resolved or (str(actor) if actor else "")
 
-    # body_text (tags stripped) is kept for existing --json consumers;
-    # body_markdown keeps paragraphs, lists, links and images readable.
+    # The text travels twice, as stored (comment_html) and readable
+    # (body_markdown); plainer copies of it are dropped (ADR-0005).
+    data.pop("comment_stripped", None)
     body_html = data.get("comment_html") or ""
     if body_html:
         from planecli.utils.html_markdown import html_to_markdown
 
-        data["body_text"] = re.sub(r"<[^>]+>", "", body_html).strip()
         data["body_markdown"] = html_to_markdown(body_html)
     else:
-        data["body_text"] = ""
         data["body_markdown"] = ""
 
     return data

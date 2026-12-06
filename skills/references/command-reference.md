@@ -98,7 +98,7 @@ then omitted from JSON output).
 
 The description is shown as Markdown (task lists as `- [x]`, images as `![alt](src)`).
 `--json` carries the raw `description_html` plus `description_markdown`; each comment
-carries `comment_html` plus `body_markdown`.
+carries `comment_html` plus `body_markdown` (the only two copies of the text).
 
 Links and relations are fetched in parallel with the comments and degrade the same way:
 `links` / `relations` are lists, or `null` when that fetch failed. Each relation row is

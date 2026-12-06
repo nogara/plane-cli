@@ -84,7 +84,7 @@ def test_enrich_comment_resolves_actor_name_from_members_map():
     members_map = {"user-1": "Alice"}
     result = _enrich_comment({"actor": "user-1", "comment_html": "<p>hello</p>"}, members_map)
     assert result["actor_name"] == "Alice"
-    assert result["body_text"] == "hello"
+    assert result["body_markdown"] == "hello"
 
 
 def test_enrich_comment_falls_back_to_uuid_without_map():
@@ -95,7 +95,7 @@ def test_enrich_comment_falls_back_to_uuid_without_map():
 def test_enrich_comment_falls_back_to_uuid_when_member_missing():
     result = _enrich_comment({"actor": "user-x", "comment_html": ""}, {"user-1": "Alice"})
     assert result["actor_name"] == "user-x"
-    assert result["body_text"] == ""
+    assert result["body_markdown"] == ""
 
 
 @patch("planecli.cache.cached_list_members", new_callable=AsyncMock)
@@ -127,7 +127,7 @@ async def test_fetch_issue_comments_sorts_and_resolves(mock_comments, mock_membe
 
     assert [c["id"] for c in result] == ["c1", "c2"]  # chronological
     assert result[0]["actor_name"] == "Alice"
-    assert result[0]["body_text"] == "earlier"
+    assert result[0]["body_markdown"] == "earlier"
     assert result[1]["actor_name"] == "Bob"
 
 
@@ -335,7 +335,6 @@ async def test_comment_delete_invalidates_cache(
 def test_enrich_comment_adds_markdown_body():
     result = _enrich_comment({"actor": "u", "comment_html": "<p>a</p><ul><li><p>b</p></li></ul>"})
     assert result["body_markdown"] == "a\n\n- b"
-    assert result["body_text"] == "ab"  # unchanged for existing --json consumers
 
 
 def test_comment_columns_html_swaps_body_column():
@@ -344,3 +343,15 @@ def test_comment_columns_html_swaps_body_column():
     assert comment_columns() == COMMENT_COLUMNS
     keys = [k for k, _ in comment_columns("html")]
     assert "comment_html" in keys and "body_markdown" not in keys
+
+
+def test_enrich_comment_carries_the_text_once_and_decoded():
+    result = _enrich_comment(
+        {
+            "comment_html": "<p>a <code>&lt;div&gt;</code> &amp; more</p>",
+            "comment_stripped": "a <div> & more",
+        }
+    )
+    assert result["body_markdown"] == "a `<div>` & more"
+    assert "body_text" not in result
+    assert "comment_stripped" not in result
