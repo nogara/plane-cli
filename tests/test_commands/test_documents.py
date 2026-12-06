@@ -358,3 +358,20 @@ def _stored():
         email="me@example.com",
         created_at="2026-12-06T00:00:00+00:00",
     )
+
+
+async def test_resolve_page_by_unique_part_of_long_title():
+    from planecli.api.pages import resolve_page
+
+    backend = _session_backend()
+    backend.client.get.side_effect = [
+        [
+            {"id": "a", "name": "ARC · Radar de Contas · ABM para operações B2B (v2.3)"},
+            {"id": "b", "name": "ARC · Radar Financeiro — Fase 2"},
+        ],
+        {"id": "a"},
+    ]
+
+    page = await resolve_page(backend, "proj-1", "radar de contas")
+
+    assert page["id"] == "a"

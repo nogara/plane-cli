@@ -299,7 +299,7 @@ planecli doc update DOC [--title TITLE] [--content MARKDOWN | --file/-f PATH] [-
 planecli doc delete DOC -p PROJECT
 ```
 
-DOC is a document UUID or title (exact, case-insensitive, then fuzzy; two pages with
+DOC is a document UUID or title (exact, case-insensitive; then a part of the title that fits one page; then fuzzy; two pages with
 the same title fail and ask for the UUID). Content is Markdown, converted to HTML
 (headings, lists, tables, code blocks); `--html` sends it as editor HTML unchanged.
 `--file -` reads stdin. `update` replaces the whole content.

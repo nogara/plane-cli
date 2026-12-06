@@ -58,6 +58,13 @@ async def resolve_page(backend: PagesBackend, project_id: str | None, query: str
             exit_code=5,
             hint="Pass the document UUID instead of its title.",
         )
+    # Page titles are long ("ARC · Radar de Contas · ABM ... (v2.3)"), which
+    # token_sort_ratio scores low against a short query: a part of the title
+    # that fits only one page wins before fuzzy matching.
+    needle = query.strip().lower()
+    partial = [p for p in pages if needle and needle in (p.get("name") or "").lower()]
+    if len(partial) == 1:
+        return await backend.get_page(project_id, partial[0]["id"])
     match = find_best_match(query, pages, key=lambda p: p.get("name") or "")
     if match:
         return await backend.get_page(project_id, match.item["id"])
