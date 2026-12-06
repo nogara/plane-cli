@@ -73,8 +73,14 @@ def login(
     slug, url = _target(base_url)
     # Prompt on the controlling terminal, not stdin: getpass would otherwise
     # fall back to an echoing read when stdin is not a terminal.
+    # Opened the way getpass does: open(..., "r+") fails on a terminal because
+    # a tty is not seekable.
+    import io
+    import os
+
     try:
-        tty = open("/dev/tty", "r+")
+        fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
+        tty = io.TextIOWrapper(io.FileIO(fd, "w+"), line_buffering=True)
     except OSError:
         raise ValidationError(
             "session login needs a terminal to prompt for the password.",
