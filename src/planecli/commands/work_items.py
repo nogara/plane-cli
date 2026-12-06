@@ -721,6 +721,15 @@ async def _secondary(what: str, coro):
         return None  # signal failure, do NOT abort
 
 
+def _require_images(paths: list[str] | None) -> list[str] | None:
+    """Check every --image path before anything is sent to Plane."""
+    if not paths:
+        return paths
+    from planecli.commands.attachments import require_file
+
+    return [require_file(p) for p in paths]
+
+
 @wi_app.command(alias="new")
 async def create(
     title: str,
@@ -780,6 +789,7 @@ async def create(
 
     start_date = _validate_date(start_date, "--start-date")
     target_date = _validate_date(target_date, "--target-date")
+    image = _require_images(image)
 
     try:
         client = get_client()
@@ -975,6 +985,7 @@ async def update(
 
     start_date = _validate_date(start_date, "--start-date")
     target_date = _validate_date(target_date, "--target-date")
+    image = _require_images(image)
 
     try:
         client = get_client()

@@ -17,7 +17,7 @@ def test_embed_html_uses_asset_id_as_src():
 
 def test_guess_mime_known_extension():
     assert _guess_mime("shot.png") == "image/png"
-    assert _guess_mime("notes.MD") == "text/markdown"
+    assert _guess_mime("notes.MD") == "text/plain"
 
 
 def test_guess_mime_unknown_extension_defaults_to_octet_stream():

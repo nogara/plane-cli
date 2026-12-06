@@ -25,6 +25,7 @@ def _wi_commands(existing_html: str = ""):
         patch(f"{wi}.resolve_work_item_across_projects_async", AsyncMock(return_value=existing)),
         patch(f"{wi}.output_single"),
         patch("planecli.cache.invalidate_resource", AsyncMock()),
+        patch("planecli.commands.attachments.require_file", side_effect=str),
         patch("planecli.commands.attachments.upload_embed_image", AsyncMock(return_value="a1")),
     ):
         yield client
