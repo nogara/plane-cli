@@ -42,6 +42,13 @@ WI_COLUMNS = [
 ]
 
 
+# Search hits carry no priority, state, assignees or dates.
+SEARCH_COLUMNS = [
+    ("sequence_id", "ID"),
+    ("name", "Title"),
+]
+
+
 WI_FIELDS = [
     ("id", "UUID"),
     ("sequence_id", "Sequence ID"),
@@ -1074,7 +1081,7 @@ async def search(
     limit: Annotated[int, Parameter(alias="-l")] = 20,
     json: bool = False,
 ) -> None:
-    """Search work items by text.
+    """Search work items by title, project identifier or number.
 
     Parameters
     ----------
@@ -1083,7 +1090,7 @@ async def search(
     project
         Limit search to a specific project.
     sort
-        Sort by: created (default), updated.
+        Not applied: search hits carry no dates.
     limit
         Maximum results to show.
     """
@@ -1091,22 +1098,32 @@ async def search(
         client = get_client()
         workspace = get_workspace()
 
-        result = await run_sdk(client.work_items.search, workspace, query)
-        results_data = result.model_dump() if hasattr(result, "model_dump") else result
+        # Plane reads `search`; the SDK sends only `q`, which some versions ignore.
+        params = {"search": query, "q": query, "limit": max(limit, 1)}
+        project_id = None
+        if project is not None:
+            project_id = await _resolve_project_id_async(project)
+            params |= {"project_id": project_id, "workspace_search": "false"}
 
-        # Extract work items from search results
-        items = []
-        if isinstance(results_data, dict):
-            items = results_data.get("results", [])
-        elif isinstance(results_data, list):
-            items = results_data
-
-        data = [_enrich_work_item(i if isinstance(i, dict) else i.model_dump()) for i in items]
+        # NOTE: raw _get, the SDK's search cannot send `search` or `limit` (ADR-0003).
+        result = await run_sdk(
+            client.work_items._get, f"{workspace}/work-items/search", params=params
+        )
     except PlaneError as e:
         raise handle_api_error(e)
 
-    data = data[:limit]
-    output(data, WI_COLUMNS, title=f"Search Results: '{query}'", as_json=json)
+    data = []
+    for hit in result.get("issues", []):
+        if project_id and hit.get("project_id") != project_id:
+            continue
+        identifier = hit.get("project__identifier")
+        if identifier:
+            hit = {**hit, "sequence_id": f"{identifier}-{hit.get('sequence_id')}"}
+        data.append(hit)
+
+    output(
+        data[: max(limit, 0)], SEARCH_COLUMNS, title=f"Search Results: '{query}'", as_json=json
+    )
 
 
 @wi_app.command

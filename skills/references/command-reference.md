@@ -162,11 +162,11 @@ planecli wi search QUERY [OPTIONS]
 
 | Parameter | Description |
 |---|---|
-| `QUERY` | Search text (required) |
-| `--project` / `-p` | Project (required) |
-| `--sort` | Sort by: `created` (default), `updated` |
-| `--limit` / `-l` | Max results (default: 50) |
-| `--json` | JSON output |
+| `QUERY` | Search text: title, project identifier or work item number (required) |
+| `--project` / `-p` | Limit to one project |
+| `--sort` | Accepted but not applied: search hits carry no dates |
+| `--limit` / `-l` | Max results (default: 20) |
+| `--json` | JSON output: `id`, `name`, `sequence_id`, `project_id`, `project__identifier` per hit |
 
 ### wi assign
 
