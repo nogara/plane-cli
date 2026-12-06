@@ -150,3 +150,17 @@ async def test_resolve_state_async_uuid_skips_name_matching():
     with patch("planecli.api.async_sdk.run_sdk", new_callable=AsyncMock) as mock_run:
         mock_run.return_value = state
         assert (await resolve_state_async(uuid, MagicMock(), "ws", "p1"))["id"] == uuid
+
+
+async def test_resolve_user_skips_members_with_a_null_email():
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from planecli.utils.resolve import resolve_user_async
+
+    members = [
+        {"id": "u1", "email": None, "display_name": "bot"},
+        {"id": "u2", "email": "Ana@example.com", "display_name": "ana"},
+    ]
+    with patch("planecli.cache.cached_list_members", AsyncMock(return_value=members)):
+        assert (await resolve_user_async("ana@example.com", MagicMock(), "ws"))["id"] == "u2"
+        assert (await resolve_user_async("bot", MagicMock(), "ws"))["id"] == "u1"
