@@ -28,6 +28,7 @@ dependencies = [
     "tenacity>=8.0",
     "loguru>=0.7",
     "markdownify>=1.2.3",
+    "markdown-it-py>=3.0",
 ]
 
 [project.scripts]

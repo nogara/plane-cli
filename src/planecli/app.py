@@ -29,6 +29,7 @@ from planecli.commands.links import link_app  # noqa: E402
 from planecli.commands.modules import module_app  # noqa: E402
 from planecli.commands.projects import project_app  # noqa: E402
 from planecli.commands.relations import relation_app  # noqa: E402
+from planecli.commands.session_cmd import session_app  # noqa: E402
 from planecli.commands.states import state_app  # noqa: E402
 from planecli.commands.users import user_app  # noqa: E402
 from planecli.commands.work_items import wi_app  # noqa: E402
@@ -47,6 +48,7 @@ app.command(label_app)
 app.command(state_app)
 app.command(cycle_app)
 app.command(cache_app)
+app.command(session_app)
 
 
 # Top-level commands

@@ -45,6 +45,7 @@ class APIError(PlaneCLIError):
     """Raised when the Plane API returns an unexpected error."""
 
     def __init__(self, message: str, status_code: int | None = None) -> None:
+        self.status_code = status_code
         if status_code:
             detail = f"API error (HTTP {status_code}): {message}"
         else:

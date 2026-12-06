@@ -63,6 +63,7 @@ Major architecture decisions are documented as ADRs in [docs/adr/](adr/):
 - [ADR-0007](adr/0007-verify-writes-the-api-can-silently-ignore.md) — Verify writes the API can silently ignore
 - [ADR-0008](adr/0008-destructive-deletes-are-documented-not-prompted.md) — Destructive deletes are documented, not prompted
 - [ADR-0009](adr/0009-states-resolve-strictly.md) — States resolve strictly, not fuzzily
+- [ADR-0010](adr/0010-pages-through-a-browser-session.md) — Pages through a browser session where the API token cannot reach them
 
 New decisions use [adr/template.md](adr/template.md) (MADR 4.0).
 
@@ -78,3 +79,4 @@ New decisions use [adr/template.md](adr/template.md) (MADR 4.0).
 | [tenacity](https://tenacity.readthedocs.io/) | Retry on transient errors |
 | [Rich](https://rich.readthedocs.io/) | Table rendering |
 | [markdownify](https://github.com/matthewwithanm/python-markdownify) | Editor HTML to Markdown for display (`utils/html_markdown.py`) |
+| [markdown-it-py](https://github.com/executablebooks/markdown-it-py) | Markdown to editor HTML for documents (`utils/markdown_html.py`) |
