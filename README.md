@@ -234,6 +234,10 @@ planecli doc export "API Spec" -p "Frontend" -o api-spec.md
 planecli session login -w my-workspace --base-url https://plane.example.com
 ```
 
+In Markdown content, `doc create` and `doc update` link work item identifiers (`ABC-123`) of the
+workspace's projects to the work item. Code, existing links, URLs and `--html` content are left
+alone; `--no-autolink` turns it off. See [ADR-0011](docs/adr/0011-autolink-work-item-identifiers.md).
+
 Some self-hosted instances answer 404 on every `/api/v1/` pages endpoint. After
 `planecli session login`, every `doc` command for that workspace uses the web app's
 session instead of the API token; only the session cookie is stored, in

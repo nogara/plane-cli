@@ -79,10 +79,10 @@ def test_markdown_to_html_empty_is_empty_paragraph():
     assert markdown_to_html("  \n") == "<p></p>"
 
 
-def test_read_body_html_flag_passes_html_through():
-    from planecli.commands.documents import _read_body
+async def test_html_flag_passes_html_through():
+    from planecli.commands.documents import _to_html
 
-    assert _read_body("<h2>x</h2>", None, True) == "<h2>x</h2>"
+    assert await _to_html(None, "<h2>x</h2>", True, True) == "<h2>x</h2>"
 
 
 def test_read_body_rejects_content_and_file():
@@ -90,7 +90,7 @@ def test_read_body_rejects_content_and_file():
     from planecli.exceptions import ValidationError
 
     with pytest.raises(ValidationError):
-        _read_body("a", "f.md", False)
+        _read_body("a", "f.md")
 
 
 def test_read_body_reads_file(tmp_path):
@@ -98,7 +98,7 @@ def test_read_body_reads_file(tmp_path):
 
     f = tmp_path / "doc.md"
     f.write_text("## Hi")
-    assert _read_body(None, str(f), False) == "<h2>Hi</h2>"
+    assert _read_body(None, str(f)) == "## Hi"
 
 
 # ---------------------------------------------------------------- token backend
