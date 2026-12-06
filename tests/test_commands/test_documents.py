@@ -186,6 +186,76 @@ async def test_token_404_points_to_session_login(mock_request):
     assert "session login" in exc.value.hint
 
 
+def _cursor_page(ids, cursor, more):
+    return _resp(
+        body={
+            "results": [{"id": i, "name": i} for i in ids],
+            "next_cursor": cursor,
+            "next_page_results": more,
+        }
+    )
+
+
+def _queries(mock_request):
+    from urllib.parse import parse_qs, urlsplit
+
+    return [parse_qs(urlsplit(c[0][1]).query) for c in mock_request.call_args_list]
+
+
+@pytest.mark.parametrize("batches", [[["a"], ["b"]], [["a"], ["b"], ["c"]]])
+@patch("requests.request")
+async def test_token_list_follows_cursor(mock_request, batches):
+    backend = _token_backend()
+    last = len(batches) - 1
+    mock_request.side_effect = [
+        _cursor_page(ids, f"100:{n + 1}:0", n < last) for n, ids in enumerate(batches)
+    ]
+
+    pages = await backend.list_pages("proj-1")
+
+    assert [p["id"] for p in pages] == [i for ids in batches for i in ids]
+    assert _queries(mock_request) == [{"per_page": ["100"]}] + [
+        {"per_page": ["100"], "cursor": [f"100:{n}:0"]} for n in range(1, len(batches))
+    ]
+
+
+@pytest.mark.parametrize("body", [[{"id": "a"}], {"results": [{"id": "a"}]}])
+@patch("requests.request")
+async def test_token_list_unpaginated_response(mock_request, body):
+    backend = _token_backend()
+    mock_request.return_value = _resp(body=body)
+
+    assert await backend.list_pages("proj-1") == [{"id": "a"}]
+    assert mock_request.call_count == 1
+
+
+@patch("requests.request")
+async def test_token_list_stops_on_endless_cursor(mock_request):
+    """A partial list would hide pages from title lookup, so the cap raises."""
+    from planecli.exceptions import APIError
+
+    backend = _token_backend()
+    mock_request.return_value = _cursor_page(["a"], "100:1:0", True)
+
+    with pytest.raises(APIError, match="did not end"):
+        await backend.list_pages("proj-1")
+    assert mock_request.call_count == 100
+
+
+@patch("requests.request")
+async def test_token_exact_title_found_on_second_batch(mock_request):
+    from planecli.api.pages import resolve_page
+
+    backend = _token_backend()
+    mock_request.side_effect = [
+        _cursor_page(["a"], "100:1:0", True),
+        _cursor_page(["b"], "100:2:0", False),
+        _resp(body={"id": "b", "name": "b"}),
+    ]
+
+    assert (await resolve_page(backend, "proj-1", "b", exact=True))["id"] == "b"
+
+
 # ---------------------------------------------------------------- session backend
 
 def _session_backend():

@@ -190,11 +190,34 @@ class TokenPages:
         except PlaneError as e:
             raise handle_api_error(e)
 
+    max_list_requests = 100
+
     async def list_pages(self, project_id: str) -> list[dict[str, Any]]:
-        data = await self._call("GET", self._url(project_id))
-        if isinstance(data, dict) and "results" in data:
-            return data["results"]
-        return data if isinstance(data, list) else []
+        return await self._list_all(self._url(project_id))
+
+    async def _list_all(self, url: str) -> list[dict[str, Any]]:
+        """Every result behind ``url``, following Plane's cursor pagination.
+
+        Raises rather than return a partial list, which title lookup would trust.
+        """
+        from urllib.parse import urlencode
+
+        results: list[dict[str, Any]] = []
+        params: dict[str, Any] = {"per_page": 100}
+        for _ in range(self.max_list_requests):
+            data = await self._call("GET", f"{url}?{urlencode(params)}")
+            if isinstance(data, list):
+                return results + data
+            data = data or {}
+            results.extend(data.get("results") or [])
+            cursor = data.get("next_cursor")
+            if data.get("next_page_results") is not True or not isinstance(cursor, str):
+                return results
+            params["cursor"] = cursor
+        raise APIError(
+            f"the page list did not end after {self.max_list_requests} requests, "
+            "so it was not used."
+        )
 
     async def get_page(self, project_id: str | None, page_id: str) -> dict[str, Any]:
         return await self._call("GET", self._url(project_id, page_id))
