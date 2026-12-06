@@ -299,7 +299,7 @@ planecli doc update DOC [--title TITLE] [--content MARKDOWN | --file/-f PATH] [-
 planecli doc delete DOC -p PROJECT
 ```
 
-DOC is a document UUID or title (exact, case-insensitive; then a part of the title that fits one page; then fuzzy; two pages with
+For `show`, `export` and `update`, DOC is a document UUID or title (exact, case-insensitive; then a part of the title that fits one page; then fuzzy; two pages with
 the same title fail and ask for the UUID). Content is Markdown, converted to HTML
 (headings, lists, tables, code blocks); `--html` sends it as editor HTML unchanged.
 `--file -` reads stdin. `update` replaces the whole content.
@@ -308,6 +308,11 @@ the same title fail and ask for the UUID). Content is Markdown, converted to HTM
 `export` writes the body to a file (`-o -` writes it to stdout) and never prints
 anything else to stdout. `delete` archives the page, checks the archive took, then
 deletes it permanently; it needs the page owner or a project admin.
+
+`delete` is stricter about DOC: only a document UUID, or the whole title of exactly
+one document (case and surrounding spaces ignored). A partial, fuzzy or duplicated
+title deletes nothing, exits 5 and lists the candidates with their UUIDs. A title
+that resembles no document exits 3.
 
 ### Session mode (instances where the token cannot reach Pages)
 

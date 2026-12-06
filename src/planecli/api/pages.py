@@ -18,7 +18,12 @@ import time
 from datetime import date
 from typing import Any, Protocol
 
-from planecli.exceptions import APIError, PlaneCLIError, ResourceNotFoundError
+from planecli.exceptions import (
+    APIError,
+    PlaneCLIError,
+    ResourceNotFoundError,
+    ValidationError,
+)
 from planecli.utils.fuzzy import find_best_match, find_matches
 
 
@@ -44,16 +49,28 @@ class PagesBackend(Protocol):
     async def delete_page(self, project_id: str | None, page_id: str) -> None: ...
 
 
-async def resolve_page(backend: PagesBackend, project_id: str | None, query: str) -> dict[str, Any]:
-    """A page by UUID, or by title (exact, case-insensitive, then fuzzy)."""
+async def resolve_page(
+    backend: PagesBackend, project_id: str | None, query: str, *, exact: bool = False
+) -> dict[str, Any]:
+    """A page by UUID, or by title (exact, case-insensitive, then partial, then fuzzy).
+
+    With ``exact``, for destructive commands, only a UUID or a title that fits
+    exactly one page resolves; anything looser raises and lists the candidates.
+    """
     if _is_uuid(query):
         return await backend.get_page(project_id, query)
+    needle = query.strip().lower()
+    # A blank title would exactly match an untitled page.
+    if exact and not needle:
+        raise ValidationError("The document title is blank.", hint="Pass the document UUID.")
     pages = await backend.list_pages(project_id)
-    exact = [p for p in pages if (p.get("name") or "").strip().lower() == query.strip().lower()]
-    if len(exact) == 1:
-        return await backend.get_page(project_id, exact[0]["id"])
-    if len(exact) > 1:
-        ids = ", ".join(p["id"] for p in exact)
+    same_title = [p for p in pages if (p.get("name") or "").strip().lower() == needle]
+    if len(same_title) == 1:
+        return await backend.get_page(project_id, same_title[0]["id"])
+    if exact:
+        raise _not_exact(query, same_title, pages)
+    if len(same_title) > 1:
+        ids = ", ".join(p["id"] for p in same_title)
         raise PlaneCLIError(
             f"Several documents are titled '{query}': {ids}.",
             exit_code=5,
@@ -62,8 +79,7 @@ async def resolve_page(backend: PagesBackend, project_id: str | None, query: str
     # Page titles are long ("ARC · Radar de Contas · ABM ... (v2.3)"), which
     # token_sort_ratio scores low against a short query: a part of the title
     # that fits only one page wins before fuzzy matching.
-    needle = query.strip().lower()
-    partial = [p for p in pages if needle and needle in (p.get("name") or "").lower()]
+    partial = _partial_matches(needle, pages)
     if len(partial) == 1:
         return await backend.get_page(project_id, partial[0]["id"])
     match = find_best_match(query, pages, key=lambda p: p.get("name") or "")
@@ -74,6 +90,32 @@ async def resolve_page(backend: PagesBackend, project_id: str | None, query: str
         names = ", ".join(f'"{m.matched_value}"' for m in suggestions[:3])
         raise ResourceNotFoundError("Document", f"{query} (did you mean: {names}?)")
     raise ResourceNotFoundError("Document", query)
+
+
+def _partial_matches(needle: str, pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [p for p in pages if needle and needle in (p.get("name") or "").lower()]
+
+
+def _not_exact(
+    query: str, same_title: list[dict[str, Any]], pages: list[dict[str, Any]]
+) -> PlaneCLIError:
+    """Why ``query`` does not name exactly one page, listing the pages it could mean."""
+    from rich.markup import escape
+
+    candidates = same_title
+    if not candidates:
+        fuzzy = find_matches(query, pages, key=lambda p: p.get("name") or "")
+        found = _partial_matches(query.strip().lower(), pages) + [m.item for m in fuzzy]
+        candidates = list({p["id"]: p for p in found}.values())
+    if not candidates:
+        return ResourceNotFoundError("Document", query)
+    # The error is printed as Rich markup, which would swallow "[draft]" in a title.
+    listed = "".join(f'\n  "{escape(p.get("name") or "")}" ({p["id"]})' for p in candidates)
+    problem = "Several documents are titled" if same_title else "No document is titled exactly"
+    return ValidationError(
+        f"{problem} '{escape(query)}'. Candidates:{listed}",
+        hint="Pass the document UUID.",
+    )
 
 
 def get_pages_backend() -> PagesBackend:

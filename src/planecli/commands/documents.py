@@ -258,12 +258,14 @@ async def delete(
 
     Plane deletes only archived pages, so this archives first and verifies the
     archive took before deleting. Archiving needs the page owner or a project
-    admin. Not prompted (ADR-0008).
+    admin. Not prompted (ADR-0008), so the document must be named precisely: a
+    partial or approximate title deletes nothing and lists the candidates.
 
     Parameters
     ----------
     document
-        Document UUID or title.
+        Document UUID, or the whole title of exactly one document (case and
+        surrounding spaces are ignored).
     project
         Project name/ID (required for project-level pages).
     """
@@ -271,6 +273,6 @@ async def delete(
 
     backend = get_pages_backend()
     project_id = await _project_id(backend, project)
-    page = await resolve_page(backend, project_id, document)
+    page = await resolve_page(backend, project_id, document, exact=True)
     await backend.delete_page(project_id, page["id"])
     console.print(f"[green]Document {page['id']} ('{page.get('name')}') deleted.[/]")
