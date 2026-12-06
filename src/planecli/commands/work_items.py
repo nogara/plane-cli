@@ -13,7 +13,7 @@ from loguru import logger
 from plane.errors import PlaneError
 from rich.text import Text
 
-from planecli.api.async_sdk import create_client, run_sdk
+from planecli.api.async_sdk import create_client, run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.formatters import output, output_single
 from planecli.utils.colors import PRIORITY_COLORS, colorize, lighten_hex
@@ -30,6 +30,26 @@ from planecli.utils.resolve import (
 
 # A description that opens with a block tag is editor HTML already.
 _BLOCK_HTML = re.compile(r"<(p|h[1-6]|ul|ol|div|table|pre|blockquote|hr|img|figure)[\s/>]", re.I)
+
+
+async def _partial_create(
+    workspace: str, project_id: str, data: dict, step: str, error: Exception
+):
+    """The error for a step that failed after wi create had already created the item."""
+    from planecli.cache import cached_list_projects
+    from planecli.exceptions import APIError
+
+    try:
+        projects = await cached_list_projects(workspace)
+        identifier = next(p["identifier"] for p in projects if p["id"] == project_id)
+        label = f"{identifier}-{data['sequence_id']}"
+    except Exception:  # naming the item must not hide that it exists
+        label = f"#{data.get('sequence_id')}"
+    reason = (getattr(error, "message", None) or str(error)).rstrip(".")
+    return APIError(
+        f"Work item {label} ({data['id']}) was created, but {step} failed: {reason}. "
+        "Do not run create again; finish this step on the existing item."
+    )
 
 
 def _description_html(text: str) -> str:
@@ -836,7 +856,11 @@ async def create(
             if label_ids:
                 create_data.labels = label_ids
 
-        item = await run_sdk(client.work_items.create, workspace, project_id, create_data)
+        # Before the create: an unknown module must not leave a half-done item.
+        if module:
+            module_data = await resolve_module_async(module, client, workspace, project_id)
+
+        item = await run_sdk_once(client.work_items.create, workspace, project_id, create_data)
         data = _enrich_work_item(item.model_dump())
 
         # Invalidate work items cache for this project
@@ -846,32 +870,40 @@ async def create(
 
         # Add to module if specified
         if module:
-            module_data = await resolve_module_async(module, client, workspace, project_id)
-            await run_sdk(
-                client.modules.add_work_items,
-                workspace, project_id, module_data["id"], [data["id"]],
-            )
+            try:
+                await run_sdk_once(
+                    client.modules.add_work_items,
+                    workspace, project_id, module_data["id"], [data["id"]],
+                )
+            except Exception as e:
+                step = f"adding it to module '{module_data.get('name', module)}'"
+                raise await _partial_create(workspace, project_id, data, step, e) from e
 
         # Embed images: upload each, then append <img> tags to the description
         # (set here, not in create, because uploads need the issue to exist).
         if image:
-            from plane.models.work_items import UpdateWorkItem
+            try:
+                from plane.models.work_items import UpdateWorkItem
 
-            from planecli.commands.attachments import embed_html, upload_embed_image
+                from planecli.commands.attachments import embed_html, upload_embed_image
 
-            parts = [create_data.description_html or ""]
-            for path in image:
-                asset_id = await upload_embed_image(
-                    client, workspace, project_id, data["id"], path, force=force
+                parts = [create_data.description_html or ""]
+                for path in image:
+                    asset_id = await upload_embed_image(
+                        client, workspace, project_id, data["id"], path, force=force
+                    )
+                    parts.append(embed_html(asset_id))
+                await run_sdk(
+                    client.work_items.update,
+                    workspace, project_id, data["id"],
+                    UpdateWorkItem(description_html="".join(parts)),
                 )
-                parts.append(embed_html(asset_id))
-            await run_sdk(
-                client.work_items.update,
-                workspace, project_id, data["id"],
-                UpdateWorkItem(description_html="".join(parts)),
-            )
-            data["description_html"] = "".join(parts)
-            data = _enrich_work_item(data)
+                data["description_html"] = "".join(parts)
+                data = _enrich_work_item(data)
+            except Exception as e:
+                raise await _partial_create(
+                    workspace, project_id, data, "embedding the images", e
+                ) from e
 
     except PlaneError as e:
         raise handle_api_error(e)

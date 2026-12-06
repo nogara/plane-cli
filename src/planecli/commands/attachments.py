@@ -11,7 +11,7 @@ import cyclopts
 from cyclopts import Parameter
 from plane.errors import PlaneError
 
-from planecli.api.async_sdk import run_sdk
+from planecli.api.async_sdk import run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.exceptions import APIError, ValidationError
 from planecli.formatters import output, output_single
@@ -139,7 +139,7 @@ async def upload_embed_image(
     v2_url = f"{cfg.base_url}/api/assets/v2/workspaces/{workspace}/projects/{project_id}/"
     # NOTE: raw requests + X-Api-Key, same pattern as documents.py — the SDK
     # only covers /api/v1/ endpoints (see ADR-0003).
-    resp = await run_sdk(
+    resp = await run_sdk_once(
         _app_post_json,
         v2_url,
         cfg.api_key,
@@ -164,7 +164,7 @@ async def upload_embed_image(
     import requests
 
     with open(path, "rb") as fh:
-        up = await run_sdk(
+        up = await run_sdk_once(
             requests.post,
             upload["url"],
             data=upload["fields"],
@@ -253,7 +253,7 @@ async def upload_attachment(
     # presigned form), so the raw resource methods are used throughout —
     # same escape hatch as the resolvers (see ADR-0003).
     # 1. Register the attachment -> get a presigned upload target.
-    created = await run_sdk(
+    created = await run_sdk_once(
         client.work_items.attachments._post,
         endpoint,
         {"name": name, "type": mime, "size": size},
@@ -266,7 +266,7 @@ async def upload_attachment(
     import requests
 
     with open(path, "rb") as fh:
-        resp = await run_sdk(
+        resp = await run_sdk_once(
             requests.post,
             upload["url"],
             data=upload["fields"],

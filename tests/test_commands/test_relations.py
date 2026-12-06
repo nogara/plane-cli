@@ -103,6 +103,7 @@ def resolved():
 async def test_add_posts_type_and_targets_then_verifies(resolved):
     with (
         patch("planecli.commands.relations.run_sdk", new_callable=AsyncMock) as mock_run,
+        patch("planecli.commands.relations.run_sdk_once", mock_run),
         patch(
             "planecli.commands.relations.fetch_issue_relations", new_callable=AsyncMock
         ) as mock_fetch,

@@ -10,7 +10,7 @@ import cyclopts
 from cyclopts import Parameter
 from plane.errors import PlaneError
 
-from planecli.api.async_sdk import run_sdk
+from planecli.api.async_sdk import run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.exceptions import PlaneCLIError
 from planecli.formatters import output, output_single
@@ -272,7 +272,7 @@ async def create(
         item_id = item["id"]
 
         comment_data = CreateWorkItemComment(comment_html=_body_to_html(body))
-        comment = await run_sdk(
+        comment = await run_sdk_once(
             client.work_items.comments.create,
             workspace,
             project_id,

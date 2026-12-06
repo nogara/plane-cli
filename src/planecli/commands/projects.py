@@ -9,7 +9,7 @@ import cyclopts
 from cyclopts import Parameter
 from plane.errors import HttpError, PlaneError
 
-from planecli.api.async_sdk import paginate_all_async, run_sdk
+from planecli.api.async_sdk import paginate_all_async, run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.formatters import output, output_single
 from planecli.utils.resolve import resolve_project_async
@@ -184,7 +184,7 @@ async def create(
             create_data.description = description
 
         try:
-            project = await run_sdk(client.projects.create, workspace, create_data)
+            project = await run_sdk_once(client.projects.create, workspace, create_data)
         except HttpError as e:
             if e.status_code != 409:
                 raise

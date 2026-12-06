@@ -8,7 +8,7 @@ import cyclopts
 from cyclopts import Parameter
 from plane.errors import PlaneError
 
-from planecli.api.async_sdk import paginate_all_async, run_sdk
+from planecli.api.async_sdk import paginate_all_async, run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.exceptions import ValidationError
 from planecli.formatters import output, output_single
@@ -195,7 +195,7 @@ async def create(
         if normalized_status:
             create_data.status = normalized_status
 
-        mod = await run_sdk(client.modules.create, workspace, project_id, create_data)
+        mod = await run_sdk_once(client.modules.create, workspace, project_id, create_data)
         data = mod.model_dump()
 
         from planecli.cache import invalidate_resource

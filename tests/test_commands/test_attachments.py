@@ -78,24 +78,25 @@ def _upload_side_effects(verify_list):
     new_callable=AsyncMock,
 )
 async def test_attach_uploads_then_marks_uploaded(mock_resolve, mock_client, _ws, mock_run):
-    from planecli.commands.attachments import attach
+    with patch("planecli.commands.attachments.run_sdk_once", mock_run):
+        from planecli.commands.attachments import attach
 
-    mock_resolve.return_value = ({"id": "item-1"}, "proj-1")
-    mock_run.side_effect = _upload_side_effects(
-        [{"id": "asset-1", "attributes": {"name": "x.png"}, "is_uploaded": True}]
-    )
+        mock_resolve.return_value = ({"id": "item-1"}, "proj-1")
+        mock_run.side_effect = _upload_side_effects(
+            [{"id": "asset-1", "attributes": {"name": "x.png"}, "is_uploaded": True}]
+        )
 
-    with (
-        patch("os.path.isfile", return_value=True),
-        patch("os.path.getsize", return_value=10),
-        patch("builtins.open", MagicMock()),
-    ):
-        await attach("ABC-1", "x.png", json=True)
+        with (
+            patch("os.path.isfile", return_value=True),
+            patch("os.path.getsize", return_value=10),
+            patch("builtins.open", MagicMock()),
+        ):
+            await attach("ABC-1", "x.png", json=True)
 
-    # binary push went to the presigned URL with form fields, not the API
-    post_call = mock_run.call_args_list[2]
-    assert post_call.args[1] == "http://uploads.local"
-    assert post_call.kwargs["data"] == {"key": "k"}
+        # binary push went to the presigned URL with form fields, not the API
+        post_call = mock_run.call_args_list[2]
+        assert post_call.args[1] == "http://uploads.local"
+        assert post_call.kwargs["data"] == {"key": "k"}
 
 
 @patch("planecli.commands.attachments.run_sdk", new_callable=AsyncMock)
@@ -106,22 +107,23 @@ async def test_attach_uploads_then_marks_uploaded(mock_resolve, mock_client, _ws
     new_callable=AsyncMock,
 )
 async def test_attach_raises_when_server_does_not_confirm(mock_resolve, _client, _ws, mock_run):
-    from planecli.exceptions import APIError
+    with patch("planecli.commands.attachments.run_sdk_once", mock_run):
+        from planecli.exceptions import APIError
 
-    mock_resolve.return_value = ({"id": "item-1"}, "proj-1")
-    mock_run.side_effect = _upload_side_effects(
-        [{"id": "asset-1", "is_uploaded": False}]  # PATCH accepted but not applied
-    )
+        mock_resolve.return_value = ({"id": "item-1"}, "proj-1")
+        mock_run.side_effect = _upload_side_effects(
+            [{"id": "asset-1", "is_uploaded": False}]  # PATCH accepted but not applied
+        )
 
-    with (
-        patch("os.path.isfile", return_value=True),
-        patch("os.path.getsize", return_value=10),
-        patch("builtins.open", MagicMock()),
-        pytest.raises(APIError),
-    ):
-        from planecli.commands.attachments import attach
+        with (
+            patch("os.path.isfile", return_value=True),
+            patch("os.path.getsize", return_value=10),
+            patch("builtins.open", MagicMock()),
+            pytest.raises(APIError),
+        ):
+            from planecli.commands.attachments import attach
 
-        await attach("ABC-1", "x.png")
+            await attach("ABC-1", "x.png")
 
 
 @patch("planecli.commands.attachments._guess_mime", return_value="image/png")
@@ -146,24 +148,25 @@ async def test_upload_attachment_cancels_on_duplicate_name(mock_run, _mime):
 @patch("planecli.commands.attachments._guess_mime", return_value="image/png")
 @patch("planecli.commands.attachments.run_sdk", new_callable=AsyncMock)
 async def test_upload_attachment_force_skips_duplicate_check(mock_run, _mime):
-    from planecli.commands.attachments import upload_attachment
+    with patch("planecli.commands.attachments.run_sdk_once", mock_run):
+        from planecli.commands.attachments import upload_attachment
 
-    mock_run.side_effect = [
-        [{"id": "old-1", "attributes": {"name": "x.png"}, "is_uploaded": True}],
-        {"asset_id": "asset-1", "upload_data": {"url": "u", "fields": {}}},
-        MagicMock(status_code=204),
-        None,
-        [{"id": "asset-1", "attributes": {"name": "x.png"}, "is_uploaded": True}],
-    ]
+        mock_run.side_effect = [
+            [{"id": "old-1", "attributes": {"name": "x.png"}, "is_uploaded": True}],
+            {"asset_id": "asset-1", "upload_data": {"url": "u", "fields": {}}},
+            MagicMock(status_code=204),
+            None,
+            [{"id": "asset-1", "attributes": {"name": "x.png"}, "is_uploaded": True}],
+        ]
 
-    with (
-        patch("os.path.isfile", return_value=True),
-        patch("os.path.getsize", return_value=10),
-        patch("builtins.open", MagicMock()),
-    ):
-        result = await upload_attachment(MagicMock(), "ws", "p1", "i1", "x.png", force=True)
+        with (
+            patch("os.path.isfile", return_value=True),
+            patch("os.path.getsize", return_value=10),
+            patch("builtins.open", MagicMock()),
+        ):
+            result = await upload_attachment(MagicMock(), "ws", "p1", "i1", "x.png", force=True)
 
-    assert result["id"] == "asset-1"
+        assert result["id"] == "asset-1"
 
 
 async def _run_attach(path: str) -> None:
@@ -181,29 +184,30 @@ def _resp(status, json_data=None):
 @patch("planecli.api.client.get_config")
 @patch("planecli.commands.attachments.run_sdk", new_callable=AsyncMock)
 async def test_upload_embed_image_prefers_v2_endpoint(mock_run, mock_cfg):
-    from planecli.commands.attachments import upload_embed_image
+    with patch("planecli.commands.attachments.run_sdk_once", mock_run):
+        from planecli.commands.attachments import upload_embed_image
 
-    mock_cfg.return_value = MagicMock(base_url="http://plane.local", api_key="k")
-    mock_run.side_effect = [
-        _resp(200, {"asset_id": "a1", "asset_url": "/api/assets/v2/x/a1/",
-                    "upload_data": {"url": "u", "fields": {}}}),
-        _resp(204),  # binary upload
-        _resp(204),  # mark uploaded
-        _resp(200),  # v1 readback confirms
-    ]
+        mock_cfg.return_value = MagicMock(base_url="http://plane.local", api_key="k")
+        mock_run.side_effect = [
+            _resp(200, {"asset_id": "a1", "asset_url": "/api/assets/v2/x/a1/",
+                        "upload_data": {"url": "u", "fields": {}}}),
+            _resp(204),  # binary upload
+            _resp(204),  # mark uploaded
+            _resp(200),  # v1 readback confirms
+        ]
 
-    with (
-        patch("os.path.isfile", return_value=True),
-        patch("os.path.getsize", return_value=10),
-        patch("builtins.open", MagicMock()),
-    ):
-        asset_id = await upload_embed_image(None, "ws", "p1", "i1", "x.png")
+        with (
+            patch("os.path.isfile", return_value=True),
+            patch("os.path.getsize", return_value=10),
+            patch("builtins.open", MagicMock()),
+        ):
+            asset_id = await upload_embed_image(None, "ws", "p1", "i1", "x.png")
 
-    assert asset_id == "a1"
-    # first call hits the app (v2) endpoint with the api key, not /api/v1/
-    first = mock_run.call_args_list[0]
-    assert "/api/assets/v2/workspaces/ws/projects/p1/" in first.args[1]
-    assert first.args[2] == "k"
+        assert asset_id == "a1"
+        # first call hits the app (v2) endpoint with the api key, not /api/v1/
+        first = mock_run.call_args_list[0]
+        assert "/api/assets/v2/workspaces/ws/projects/p1/" in first.args[1]
+        assert first.args[2] == "k"
 
 
 @patch("planecli.commands.attachments.upload_attachment", new_callable=AsyncMock)
@@ -212,61 +216,64 @@ async def test_upload_embed_image_prefers_v2_endpoint(mock_run, mock_cfg):
 async def test_upload_embed_image_falls_back_to_v1_on_401(
     mock_run, mock_cfg, mock_upload
 ):
-    from planecli.commands.attachments import upload_embed_image
+    with patch("planecli.commands.attachments.run_sdk_once", mock_run):
+        from planecli.commands.attachments import upload_embed_image
 
-    mock_cfg.return_value = MagicMock(base_url="http://plane.local", api_key="k")
-    mock_run.side_effect = [_resp(401)]
-    mock_upload.return_value = {"id": "a9"}
+        mock_cfg.return_value = MagicMock(base_url="http://plane.local", api_key="k")
+        mock_run.side_effect = [_resp(401)]
+        mock_upload.return_value = {"id": "a9"}
 
-    with (
-        patch("os.path.isfile", return_value=True),
-        patch("os.path.getsize", return_value=10),
-    ):
-        asset_id = await upload_embed_image(None, "ws", "p1", "i1", "x.png")
+        with (
+            patch("os.path.isfile", return_value=True),
+            patch("os.path.getsize", return_value=10),
+        ):
+            asset_id = await upload_embed_image(None, "ws", "p1", "i1", "x.png")
 
-    assert asset_id == "a9"
-    mock_upload.assert_awaited_once()
+        assert asset_id == "a9"
+        mock_upload.assert_awaited_once()
 
 
 @patch("planecli.api.client.get_config")
 @patch("planecli.commands.attachments.run_sdk", new_callable=AsyncMock)
 async def test_upload_embed_image_raises_on_v2_server_error(mock_run, mock_cfg):
-    from planecli.commands.attachments import upload_embed_image
-    from planecli.exceptions import APIError
+    with patch("planecli.commands.attachments.run_sdk_once", mock_run):
+        from planecli.commands.attachments import upload_embed_image
+        from planecli.exceptions import APIError
 
-    mock_cfg.return_value = MagicMock(base_url="http://plane.local", api_key="k")
-    mock_run.side_effect = [_resp(500)]
+        mock_cfg.return_value = MagicMock(base_url="http://plane.local", api_key="k")
+        mock_run.side_effect = [_resp(500)]
 
-    with (
-        patch("os.path.isfile", return_value=True),
-        patch("os.path.getsize", return_value=10),
-        pytest.raises(APIError),
-    ):
-        await upload_embed_image(None, "ws", "p1", "i1", "x.png")
+        with (
+            patch("os.path.isfile", return_value=True),
+            patch("os.path.getsize", return_value=10),
+            pytest.raises(APIError),
+        ):
+            await upload_embed_image(None, "ws", "p1", "i1", "x.png")
 
 
 @patch("planecli.api.client.get_config")
 @patch("planecli.commands.attachments.run_sdk", new_callable=AsyncMock)
 async def test_upload_embed_image_raises_when_not_confirmed(mock_run, mock_cfg):
-    from planecli.commands.attachments import upload_embed_image
-    from planecli.exceptions import APIError
+    with patch("planecli.commands.attachments.run_sdk_once", mock_run):
+        from planecli.commands.attachments import upload_embed_image
+        from planecli.exceptions import APIError
 
-    mock_cfg.return_value = MagicMock(base_url="http://plane.local", api_key="k")
-    mock_run.side_effect = [
-        _resp(200, {"asset_id": "a1", "asset_url": "/u",
-                    "upload_data": {"url": "u", "fields": {}}}),
-        _resp(204),
-        _resp(204),
-        _resp(404),  # readback: asset not visible -> write did not land
-    ]
+        mock_cfg.return_value = MagicMock(base_url="http://plane.local", api_key="k")
+        mock_run.side_effect = [
+            _resp(200, {"asset_id": "a1", "asset_url": "/u",
+                        "upload_data": {"url": "u", "fields": {}}}),
+            _resp(204),
+            _resp(204),
+            _resp(404),  # readback: asset not visible -> write did not land
+        ]
 
-    with (
-        patch("os.path.isfile", return_value=True),
-        patch("os.path.getsize", return_value=10),
-        patch("builtins.open", MagicMock()),
-        pytest.raises(APIError),
-    ):
-        await upload_embed_image(None, "ws", "p1", "i1", "x.png")
+        with (
+            patch("os.path.isfile", return_value=True),
+            patch("os.path.getsize", return_value=10),
+            patch("builtins.open", MagicMock()),
+            pytest.raises(APIError),
+        ):
+            await upload_embed_image(None, "ws", "p1", "i1", "x.png")
 
 
 # ---------------------------------------------------------------------------

@@ -267,7 +267,7 @@ async def test_comment_ls_hard_fails_on_plane_error(
 
 
 @patch("planecli.cache.invalidate_resource", new_callable=AsyncMock)
-@patch("planecli.commands.comments.run_sdk", new_callable=AsyncMock)
+@patch("planecli.commands.comments.run_sdk_once", new_callable=AsyncMock)
 @patch(
     "planecli.commands.comments.resolve_work_item_across_projects_async",
     new_callable=AsyncMock,

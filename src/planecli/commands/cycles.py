@@ -8,7 +8,7 @@ import cyclopts
 from cyclopts import Parameter
 from plane.errors import PlaneError
 
-from planecli.api.async_sdk import paginate_all_async, run_sdk
+from planecli.api.async_sdk import paginate_all_async, run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.formatters import output, output_single
 from planecli.utils.resolve import resolve_cycle_async, resolve_project_async
@@ -170,7 +170,7 @@ async def create(
         if end_date:
             create_data.end_date = end_date
 
-        cycle = await run_sdk(client.cycles.create, workspace, project_id, create_data)
+        cycle = await run_sdk_once(client.cycles.create, workspace, project_id, create_data)
         data = cycle.model_dump()
 
         from planecli.cache import invalidate_resource
@@ -320,7 +320,7 @@ async def add_item(
         cycle_id = cyc_data["id"]
         item_id = item["id"]
 
-        await run_sdk(
+        await run_sdk_once(
             client.cycles.add_work_items, workspace, project_id, cycle_id, [item_id]
         )
     except PlaneError as e:

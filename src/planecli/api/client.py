@@ -52,7 +52,7 @@ def handle_api_error(err: PlaneError) -> PlaneCLIError:
             return AuthenticationError()
         if err.status_code == 429:
             return APIError(
-                "Rate limited by Plane API after multiple retries. Try again later.",
+                "Rate limited by Plane API. Try again later.",
                 status_code=429,
             )
         return APIError(str(err), status_code=err.status_code)
