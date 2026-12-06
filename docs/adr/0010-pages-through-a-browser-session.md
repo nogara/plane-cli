@@ -40,12 +40,13 @@ editor, and the next editor save overwrites it.
 
 ## Decision Outcome
 
-Chosen option: **A**, because it writes exactly what the live server writes, using
-Plane's own converter, with plain HTTP and no Yjs implementation in the CLI. B is the
-only option that is safe while someone has the page open, but it needs a Yjs/
-Hocuspocus client and a ProseMirror tree diff in Python; it stays open as future work.
-C depends on a fallback path and loses to any open editor just the same. D leaves the
-feature broken.
+Chosen option: **B, with A as its fallback**. A shipped first; it writes what the live
+server writes, but a page open in someone's editor kept its in-memory document and the
+next edit saved over the CLI's write. B closes that: the CLI joins the page's
+collaboration session as one more editor, so open editors receive the change live and
+the live server saves it with their edits. A remains for when the live server cannot be
+reached. C depends on a fallback path and loses to any open editor just the same. D
+leaves the feature broken.
 
 The contract:
 
@@ -68,25 +69,49 @@ The contract:
   requests need no CSRF token (Plane's `BaseSessionAuthentication` skips the check).
 - **Expiry.** A `401` from the internal API raises `SessionExpiredError` (exit 2) with
   the exact `session login` command to re-run.
-- **Writes.** A body goes to `/live/convert-document/` (variant `document`) and then
-  `PATCH .../description/` with `description_binary`, `description_html` and
-  `description_json`, the payload the live server's own store sends. Create posts the
-  title only, because the create view stores `description_binary` without base64
-  decoding it, then writes the body the same way. Titles go through `PATCH .../pages/<id>/`.
-- **Verification (ADR-0007).** After a body write the CLI reads
-  `GET .../description/` and compares the bytes with the binary it sent; after a title
-  change it compares the name; after archiving it checks `archived_at`. A mismatch
-  raises `APIError` (exit 4).
+- **The document.** Body and title both live in the page's Yjs document: the
+  `default` fragment (body) and the `title` fragment (one level-1 heading; the live
+  server copies it to `page.name`). A title changed only through `PATCH .../pages/<id>/`
+  would leave the editor showing the old one, so titles are written in Yjs too.
+- **Writes (B).** The body is converted by `/live/convert-document/` (variant
+  `document`). `api/live_doc.py` connects to `wss://<host>/live/collaboration` with
+  `documentType=project_page`, `projectId`, `workspaceSlug`, authenticates with the token
+  `{"id": <user id>, "cookie": "<name>=<value>"}` (what the web app sends), syncs, then
+  replaces the `default` and/or `title` fragments in one Yjs transaction and sends that
+  as an update (Hocuspocus 2.15 wire format, documented in the module). It requires the
+  `read-write` scope and a positive SyncStatus ack for every step-2 and update it sent.
+  The name is also PATCHed so the new title shows at once. Create posts the title only
+  (the create view stores `description_binary` without base64-decoding it), then
+  writes the body like an edit.
+- **Fallback (A).** If the websocket or its handshake fails before the change is sent,
+  the same transformation is applied to the stored document, which is PATCHed to
+  `.../description/` with the HTML and JSON; a warning says an open editor could
+  overwrite it. A page never opened in the editor has no stored document; the body is
+  then rebuilt from its HTML so a title-only write does not blank it.
+- **Verification (ADR-0007).** After a live write the CLI polls
+  `GET .../description/` until the saved document holds the acknowledged body and title
+  (compared as trees, not bytes, since the server re-encodes), for up to 30 s: the live
+  server saves at once when the CLI is the only client, and after its 10 s debounce
+  when editors are connected. After a fallback write it compares the stored bytes with
+  what it sent; after a title change it compares the name; after archiving it checks
+  `archived_at`. A mismatch raises `APIError` (exit 4).
+- **Refusals.** A locked or archived page is refused before any write (the live server
+  would accept the update in memory and then fail to save it).
 - **Reads** use `?track_visit=false` so the CLI does not fill the user's recent list.
 - **Scope.** Session mode reaches project pages only; workspace pages stay token-only.
 
 ## Confirmation
 
 `planecli/session.py` (store, login, `SessionClient`), `planecli/api/pages.py`
-(`TokenPages`, `SessionPages`, `get_pages_backend`, `resolve_page`) and
-`commands/session_cmd.py`. `tests/test_session.py` covers the 0600 store, the login form,
+(`TokenPages`, `SessionPages`, `get_pages_backend`, `resolve_page`),
+`planecli/api/live_doc.py` (collaboration client) and `commands/session_cmd.py`.
+`tests/test_live_doc.py` covers the wire format, the fragment replacement, the merge
+into a concurrent editor's document, read-only and negative acks against a fake server. `tests/test_session.py` covers the 0600 store, the login form,
 the error redirect and the expiry hint; `tests/test_commands/test_documents.py` covers
-the write payload, the binary read-back mismatch, title verification and backend selection.
+the live write, the unsaved-change timeout, the fallback payload, locked pages and
+backend selection. On a Plane 1.4.2 instance a second client held the page open during
+`doc update`: it received the change live, its own later edit was saved on top, and
+the saved document held both.
 
 ## Consequences
 
@@ -96,9 +121,10 @@ the write payload, the binary read-back mismatch, title verification and backend
 - The password is never stored, logged or passed through argv.
 
 **Negative:**
-- A page open in someone's editor at write time keeps its in-memory document; their
-  next edit saves it over the CLI's write. The read-back catches a race inside the call,
-  not one minutes later. Option B would close this gap.
+- With an editor open, a write takes 10–15 s (the live server's save debounce).
+- Two new dependencies, `pycrdt` (Yjs) and `websockets`, and a hand-written client for
+  the Hocuspocus 2.x wire format, which a Plane upgrade to Hocuspocus 3 would break
+  (the fallback still works then, without the open-editor guarantee).
 - The session path depends on internal, unversioned endpoints (`/auth/sign-in/`, the
   `/api/` pages views, `/live/convert-document/`) and may break on a Plane upgrade.
 - Password login does not work for SSO-only accounts.

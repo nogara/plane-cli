@@ -80,3 +80,4 @@ New decisions use [adr/template.md](adr/template.md) (MADR 4.0).
 | [Rich](https://rich.readthedocs.io/) | Table rendering |
 | [markdownify](https://github.com/matthewwithanm/python-markdownify) | Editor HTML to Markdown for display (`utils/html_markdown.py`) |
 | [markdown-it-py](https://github.com/executablebooks/markdown-it-py) | Markdown to editor HTML for documents (`utils/markdown_html.py`) |
+| [pycrdt](https://github.com/y-crdt/pycrdt) + [websockets](https://websockets.readthedocs.io/) | Page writes as a Yjs client of Plane's live server (`api/live_doc.py`) |

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from datetime import date
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -187,9 +188,6 @@ async def test_token_404_points_to_session_login(mock_request):
 
 # ---------------------------------------------------------------- session backend
 
-BINARY_B64 = "AQID"  # bytes 01 02 03
-
-
 def _session_backend():
     from planecli.api.pages import SessionPages
     from planecli.session import StoredSession
@@ -207,70 +205,130 @@ def _session_backend():
     return backend
 
 
-def _convert_ok():
-    return MagicMock(
-        status_code=200,
-        json=lambda: {"description_binary": BINARY_B64, "description_json": {"type": "doc"}},
+def _ydoc(body: str, title: str | None = None):
+    from pycrdt import Doc, XmlElement, XmlFragment, XmlText
+
+    doc = Doc()
+    para = doc.get("default", type=XmlFragment).children.append(XmlElement("paragraph", {}))
+    para.children.append(XmlText(body))
+    if title is not None:
+        h = doc.get("title", type=XmlFragment).children.append(
+            XmlElement("heading", {"level": 1.0})
+        )
+        h.children.append(XmlText(title))
+    return doc
+
+
+def _wire_session(backend, *, page=None, stored=b""):
+    """client.get answers /users/me/ and the page; get_bytes answers the stored doc."""
+    page = page or {"id": "p1", "name": "Doc", "is_locked": False, "archived_at": None}
+
+    def get(path, **kw):
+        return {"id": "u1"} if path == "/api/users/me/" else page
+
+    backend.client.get.side_effect = get
+    backend.client.get_bytes.return_value = stored
+    backend._convert = MagicMock(
+        return_value={
+            "description_binary": base64.b64encode(_ydoc("new").get_update()).decode(),
+            "description_json": {"type": "doc"},
+        }
     )
 
 
-@patch("requests.post")
-async def test_session_update_writes_binary_through_description_endpoint(mock_post):
-    backend = _session_backend()
-    mock_post.return_value = _convert_ok()
-    backend.client.get_bytes.return_value = b"\x01\x02\x03"
-    backend.client.get.return_value = {"id": "p1", "name": "Doc"}
-
-    await backend.update_page("proj-1", "p1", None, "<p>hi</p>")
-
-    assert mock_post.call_args[0][0] == "https://plane.example.com/live/convert-document/"
-    assert mock_post.call_args.kwargs["json"] == {
-        "description_html": "<p>hi</p>",
-        "variant": "document",
-    }
-    path, payload = backend.client.patch.call_args[0]
-    assert path == "/api/workspaces/ws/projects/proj-1/pages/p1/description/"
-    assert payload == {
-        "description_binary": BINARY_B64,
-        "description_html": "<p>hi</p>",
-        "description_json": {"type": "doc"},
-    }
-
-
-@patch("requests.post")
-async def test_session_update_fails_when_stored_binary_differs(mock_post):
-    """ADR-0007: the editor shows the binary, so a write whose binary did not
-    land must fail, not report success."""
-    from planecli.exceptions import APIError
+async def test_session_update_goes_through_live_server():
+    from planecli.api.live_doc import LiveWriteResult, fragment_tree
 
     backend = _session_backend()
-    mock_post.return_value = _convert_ok()
-    backend.client.get_bytes.return_value = b"old"
-
-    with pytest.raises(APIError, match="not saved"):
-        await backend.update_page("proj-1", "p1", None, "<p>hi</p>")
-
-
-async def test_session_update_title_verified():
-    from planecli.exceptions import APIError
-
-    backend = _session_backend()
-    backend.client.get.return_value = {"id": "p1", "name": "Old"}
-
-    with pytest.raises(APIError, match="title was not changed"):
-        await backend.update_page("proj-1", "p1", "New", None)
-    backend.client.patch.assert_called_once_with(
-        "/api/workspaces/ws/projects/proj-1/pages/p1/", {"name": "New"}
+    saved = _ydoc("new", "T")
+    _wire_session(backend, stored=saved.get_update())
+    result = LiveWriteResult(
+        state=saved.get_update(),
+        body=fragment_tree(saved, "default"),
+        title=fragment_tree(saved, "title"),
     )
+    backend.client.get.side_effect = lambda path, **kw: (
+        {"id": "u1"} if path == "/api/users/me/" else {"id": "p1", "name": "T"}
+    )
+    with patch("planecli.api.live_doc.write_page", return_value=result) as live:
+        await backend.update_page("proj-1", "p1", "T", "<p>new</p>")
+
+    kw = live.call_args.kwargs
+    assert kw["cookie"] == "session-id=secret"
+    assert kw["user_id"] == "u1"
+    assert kw["title"] == "T"
+    assert kw["page_id"] == "p1" and kw["project_id"] == "proj-1"
+    assert fragment_tree(_load(kw["body_update"]), "default") == fragment_tree(
+        _ydoc("new"), "default"
+    )
+    # no direct body PATCH: the live server saves the document itself
+    assert all("description/" not in c[0][0] for c in backend.client.patch.call_args_list)
 
 
-@patch("requests.post")
-async def test_session_create_posts_title_then_writes_body(mock_post):
+def _load(update: bytes):
+    from pycrdt import Doc
+
+    doc = Doc()
+    doc.apply_update(update)
+    return doc
+
+
+async def test_session_update_fails_when_live_change_not_persisted():
+    """ADR-0007: an acked change that never reaches the saved document is an error."""
+    from planecli.api.live_doc import LiveWriteResult, fragment_tree
+    from planecli.exceptions import APIError
+
     backend = _session_backend()
-    mock_post.return_value = _convert_ok()
+    backend.persist_timeout = 0
+    _wire_session(backend, stored=_ydoc("old").get_update())
+    acked = _ydoc("new")
+    result = LiveWriteResult(
+        state=acked.get_update(), body=fragment_tree(acked, "default"), title=[]
+    )
+    with patch("planecli.api.live_doc.write_page", return_value=result):
+        with pytest.raises(APIError, match="does not hold it"):
+            await backend.update_page("proj-1", "p1", None, "<p>new</p>")
+
+
+async def test_session_falls_back_to_stored_document_when_live_unreachable():
+    from planecli.api.live_doc import LiveServerUnavailable, fragment_tree
+
+    backend = _session_backend()
+    _wire_session(backend, stored=_ydoc("old", "Old").get_update())
+    sent = {}
+
+    def patch_(path, payload):
+        if path.endswith("description/"):
+            sent.update(payload)
+            backend.client.get_bytes.return_value = base64.b64decode(payload["description_binary"])
+
+    backend.client.patch.side_effect = patch_
+    backend.client.get.side_effect = lambda path, **kw: (
+        {"id": "u1"} if path == "/api/users/me/" else {"id": "p1", "name": "New"}
+    )
+    with patch("planecli.api.live_doc.write_page", side_effect=LiveServerUnavailable("down")):
+        await backend.update_page("proj-1", "p1", "New", "<p>new</p>")
+
+    written = _load(base64.b64decode(sent["description_binary"]))
+    assert fragment_tree(written, "default") == fragment_tree(_ydoc("new"), "default")
+    assert fragment_tree(written, "title") == fragment_tree(_ydoc("x", "New"), "title")
+    assert sent["description_html"] == "<p>new</p>"
+
+
+async def test_session_update_refuses_locked_page():
+    from planecli.exceptions import APIError
+
+    backend = _session_backend()
+    _wire_session(backend, page={"id": "p1", "is_locked": True})
+    with pytest.raises(APIError, match="locked"):
+        await backend.update_page("proj-1", "p1", None, "<p>x</p>")
+
+
+async def test_session_create_posts_title_then_writes_body():
+    backend = _session_backend()
     backend.client.post.return_value = {"id": "p9"}
-    backend.client.get_bytes.return_value = b"\x01\x02\x03"
     backend.client.get.return_value = {"id": "p9", "name": "T"}
+    backend._write = AsyncMock()
 
     page = await backend.create_page("proj-1", "T", "<p>x</p>")
 
@@ -279,7 +337,7 @@ async def test_session_create_posts_title_then_writes_body(mock_post):
         "/api/workspaces/ws/projects/proj-1/pages/",
         {"name": "T", "description_html": "<p></p>"},
     )
-    assert backend.client.patch.call_args[0][0].endswith("/pages/p9/description/")
+    backend._write.assert_awaited_once_with("proj-1", "p9", None, "<p>x</p>")
 
 
 async def test_session_get_skips_visit_tracking():
