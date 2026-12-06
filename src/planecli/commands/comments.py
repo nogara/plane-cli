@@ -50,12 +50,20 @@ _URL_RE = re.compile(r"(?<![\"'>=])(https?://[A-Za-z0-9\-._~:/?#\[\]@!$&()*+,;=%
 _URL_TRAIL = ".,;:!?)]}。，；：！？）】、"
 
 
+# A whole link or code element, or any other tag: no new link goes in there.
+_LINK_OR_TAG = re.compile(
+    r"(<a\b[^>]*>.*?</a>|<code\b[^>]*>.*?</code>"
+    r"|<[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>)",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
 def _linkify(text: str) -> str:
     """Turn bare http(s) URLs into anchors.
 
     The API stores comment HTML verbatim and does not auto-link URLs — only
     the web editor does — so links posted via the CLI would render as plain
-    text. URLs already inside an href attribute are left alone.
+    text. URLs already inside a link or code element, or a tag, are left alone.
     """
 
     def _sub(m: re.Match[str]) -> str:
@@ -63,7 +71,10 @@ def _linkify(text: str) -> str:
         trail = m.group(1)[len(url) :]
         return f'<a href="{url}">{url}</a>{trail}'
 
-    return _URL_RE.sub(_sub, text)
+    parts = _LINK_OR_TAG.split(text)
+    # With one capturing group, the even parts are the text between matches.
+    parts[::2] = (_URL_RE.sub(_sub, part) for part in parts[::2])
+    return "".join(parts)
 
 
 def _inline_code(text: str) -> str:

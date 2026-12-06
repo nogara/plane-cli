@@ -355,3 +355,21 @@ def test_enrich_comment_carries_the_text_once_and_decoded():
     assert result["body_markdown"] == "a `<div>` & more"
     assert "body_text" not in result
     assert "comment_stripped" not in result
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '<a href="https://x">see https://y</a>',
+        '<a href="https://x">\nhttps://y</a>',
+        '<img alt="from https://y" src="a1">',
+    ],
+)
+def test_body_to_html_never_links_inside_a_link_or_a_tag(body):
+    assert _body_to_html(body) == f"<p>{body.replace(chr(10), '<br/>')}</p>"
+
+
+def test_body_to_html_still_links_after_an_existing_anchor():
+    assert _body_to_html('<a href="https://x">x</a> and https://y') == (
+        '<p><a href="https://x">x</a> and <a href="https://y">https://y</a></p>'
+    )
