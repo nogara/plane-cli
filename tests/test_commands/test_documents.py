@@ -433,3 +433,78 @@ async def test_resolve_page_by_unique_part_of_long_title():
     page = await resolve_page(backend, "proj-1", "radar de contas")
 
     assert page["id"] == "a"
+
+
+# ---------------------------------------------------------------- delete takes UUID or exact title
+
+PAGE_UUID = "11111111-2222-3333-4444-555555555555"
+
+DELETE_PAGES = [
+    {"id": "a", "name": "ARC · Radar de Contas (v2.3)"},
+    {"id": "b", "name": "Roadmap"},
+    {"id": "c", "name": "Notes"},
+    {"id": "d", "name": "notes "},
+    {"id": "e", "name": ""},
+]
+
+
+async def _run_delete(query: str) -> AsyncMock:
+    """Run `doc delete` against DELETE_PAGES; return the backend."""
+    from planecli.commands import documents
+
+    backend = AsyncMock()
+    backend.list_pages.return_value = DELETE_PAGES
+    backend.get_page.side_effect = lambda project_id, page_id: {"id": page_id, "name": "x"}
+    with patch.object(documents, "get_pages_backend", return_value=backend):
+        await documents.delete(query)
+    return backend
+
+
+@pytest.mark.parametrize(
+    ("query", "page_id"),
+    [(PAGE_UUID, PAGE_UUID), ("Roadmap", "b"), ("  ROADMAP ", "b")],
+)
+async def test_delete_by_uuid_or_exact_title(query, page_id):
+    backend = await _run_delete(query)
+
+    backend.delete_page.assert_awaited_once_with(None, page_id)
+
+
+@pytest.mark.parametrize(
+    ("query", "candidates"),
+    [
+        ("Notes", ["c", "d"]),  # duplicate exact titles
+        ("radar de contas", ["a"]),  # partial title
+        ("Raodmap", ["b"]),  # fuzzy title
+    ],
+)
+async def test_delete_refuses_inexact_title_and_lists_candidates(query, candidates):
+    from planecli.commands import documents
+    from planecli.exceptions import PlaneCLIError
+
+    backend = AsyncMock()
+    backend.list_pages.return_value = DELETE_PAGES
+    with patch.object(documents, "get_pages_backend", return_value=backend):
+        with pytest.raises(PlaneCLIError) as exc:
+            await documents.delete(query)
+
+    assert exc.value.exit_code == 5
+    names = {p["id"]: p["name"] for p in DELETE_PAGES}
+    for page_id in candidates:
+        assert f'"{names[page_id]}" ({page_id})' in exc.value.message
+    backend.delete_page.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("query", "exit_code"), [("zzzzqqqq", 3), ("", 5), ("   ", 5)])
+async def test_delete_unknown_or_blank_title_deletes_nothing(query, exit_code):
+    from planecli.commands import documents
+    from planecli.exceptions import PlaneCLIError
+
+    backend = AsyncMock()
+    backend.list_pages.return_value = DELETE_PAGES
+    with patch.object(documents, "get_pages_backend", return_value=backend):
+        with pytest.raises(PlaneCLIError) as exc:
+            await documents.delete(query)
+
+    assert exc.value.exit_code == exit_code
+    backend.delete_page.assert_not_awaited()
