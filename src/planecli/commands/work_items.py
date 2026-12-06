@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import re
 from typing import Annotated, Literal
 
 import cyclopts
@@ -26,6 +27,37 @@ from planecli.utils.resolve import (
     resolve_work_item_across_projects_async,
     resolve_work_item_async,
 )
+
+# A description that opens with a block tag is editor HTML already.
+_BLOCK_HTML = re.compile(r"<(p|h[1-6]|ul|ol|div|table|pre|blockquote|hr|img|figure)[\s/>]", re.I)
+
+
+def _description_html(text: str) -> str:
+    """The editor HTML for a --description value: HTML as given, else from Markdown."""
+    from planecli.utils.markdown_html import markdown_to_html
+
+    stripped = text.strip()
+    return stripped if _BLOCK_HTML.match(stripped) else markdown_to_html(text)
+
+
+def _unwrap_div(html: str) -> str:
+    """Drop bare div wrappers around the whole description.
+
+    The server returns a description inside one; appending after it and saving
+    would nest one level deeper each time.
+    """
+    html = html.strip()
+    while html.startswith("<div>"):
+        depth = 0
+        for tag in re.finditer(r"<(/?)div\b[^>]*>", html):
+            depth += -1 if tag[1] else 1
+            if depth == 0:
+                break
+        if depth != 0 or tag.end() != len(html):
+            break
+        html = html[len("<div>") : tag.start()].strip()
+    return html
+
 
 wi_app = cyclopts.App(
     name=["work-item", "wi", "issues", "issue"],
@@ -710,7 +742,8 @@ async def create(
     estimate
         Story point estimate.
     description
-        Work item description (plain text).
+        Work item description in Markdown, converted to HTML. A value that opens
+        with a block HTML tag (p, h2, ul, table, ...) is stored as given.
     image
         Image file path to embed in the description (repeatable). The image is
         uploaded as an attachment and an img tag is appended to the description.
@@ -746,8 +779,8 @@ async def create(
 
         create_data = CreateWorkItem(name=title)
 
-        if description and not image:
-            create_data.description_html = f"<p>{description}</p>"
+        if description is not None:
+            create_data.description_html = _description_html(description)
 
         if start_date:
             create_data.start_date = start_date
@@ -826,7 +859,7 @@ async def create(
 
             from planecli.commands.attachments import embed_html, upload_embed_image
 
-            parts = [f"<p>{description}</p>"] if description else []
+            parts = [create_data.description_html or ""]
             for path in image:
                 asset_id = await upload_embed_image(
                     client, workspace, project_id, data["id"], path, force=force
@@ -890,7 +923,9 @@ async def update(
     estimate
         Story point estimate.
     description
-        New description (plain text).
+        New description (replaces the old one), in Markdown, converted to HTML. A
+        value that opens with a block HTML tag (p, h2, ul, table, ...) is stored
+        as given.
     image
         Image file path to embed in the description (repeatable). Uploaded as
         an attachment and appended to the existing description, or to the new
@@ -931,8 +966,10 @@ async def update(
         if image:
             from planecli.commands.attachments import embed_html, upload_embed_image
 
-            parts = [f"<p>{description}</p>"] if description else [
-                item_data.get("description_html") or ""
+            parts = [
+                _description_html(description)
+                if description is not None
+                else _unwrap_div(item_data.get("description_html") or "")
             ]
             for path in image:
                 asset_id = await upload_embed_image(
@@ -941,8 +978,8 @@ async def update(
                 parts.append(embed_html(asset_id))
             update_data.description_html = "".join(parts)
 
-        if description and not image:
-            update_data.description_html = f"<p>{description}</p>"
+        if description is not None and not image:
+            update_data.description_html = _description_html(description)
 
         if priority:
             priority_map = {"0": "none", "1": "urgent", "2": "high", "3": "medium", "4": "low"}

@@ -46,7 +46,7 @@ planecli wi ls --assignee me --state "In Progress" --json      # across all proj
 # Create
 planecli wi create "Title" -p "Project" --assign me --priority urgent --state "Todo" --json
 planecli wi create "Sub-task" --parent ABC-123 --assign "Patrick" --labels "backend" --json
-planecli wi create "Title" -p "Project" -d "<p>Body.</p>" --json   # -d is HTML — see Gotchas
+planecli wi create "Title" -p "Project" -d "Body in **Markdown**." --json
 
 # Update
 planecli wi update ABC-123 --state "Done" --priority none --json
@@ -139,13 +139,9 @@ planecli relation ls ABC-123 --json
 
 ## Gotchas
 
-- **Work-item descriptions are HTML.** `wi create` / `wi update -d` store the value verbatim inside
-  the Plane editor's HTML, so markdown renders literally (`##`, backticks). Pass `<h2>`, `<p>`,
-  `<ul>`, `<code>`, `<pre><code>`. From a markdown source, convert first and pass
-  `-d "$(cat body.html)"` — a file beats a huge inline string. Plane prepends a cosmetic empty
-  `<p></p>`. Verify the stored value: `wi show ABC-123 --no-cache --json | jq -r .description_html`
-  must contain real tags; a non-empty description proves nothing, since malformed input is stored
-  happily. Work items only: `intake create -d` HTML-escapes its input, so tags show up as text.
+- **Work-item descriptions are Markdown.** `wi create` / `wi update -d` convert it to HTML. A value
+  that opens with a block HTML tag (`<p>`, `<h2>`, `<ul>`, ...) is stored as given. Pass a long body
+  as `-d "$(cat body.md)"`. Work items only: `intake create -d` HTML-escapes its input.
 - **Confirm a create against the server before retrying it.** `wi create` prints the created item
   as JSON, so a broken `jq` filter over that output looks exactly like a failed create. Check with
   `wi ls -p PROJECT --no-cache --json | jq -r '.[] | select(.parent=="<parent-uuid>") | .sequence_id'`.
@@ -172,16 +168,15 @@ planecli relation ls ABC-123 --json
 
 ## Bulk create with rich descriptions
 
-One file per item, convert to HTML, prove the first one renders, then create the rest and count
+One Markdown file per item, prove the first one renders, then create the rest and count
 what landed on the server.
 
 ```bash
-# 1. write one body per item (01.md, 02.md, ...) and convert to HTML
-npx marked -i 01.md -o 01.html          # or any md-to-html converter
+# 1. write one body per item (01.md, 02.md, ...)
 
 # 2. create the FIRST item and inspect its stored HTML before going further
 planecli wi create "First title" -p "Project" --parent ABC-1 --assign "Name" \
-  --state "Todo" --priority high --labels "bug,backend" -d "$(cat 01.html)" --json
+  --state "Todo" --priority high --labels "bug,backend" -d "$(cat 01.md)" --json
 planecli wi show ABC-2 --no-cache --json | jq -r .description_html   # expect <h2>, <pre>
 
 # 3. create the remaining items, then verify the whole batch by parent

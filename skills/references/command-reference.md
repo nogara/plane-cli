@@ -121,7 +121,7 @@ planecli wi create TITLE [OPTIONS]
 | `--module` | Module name or UUID |
 | `--parent` | Parent work item identifier (ABC-123) for sub-issues |
 | `--estimate` / `-e` | Story point estimate |
-| `--description` / `-d` | Description. Stored as raw HTML, not markdown — see the Gotchas in SKILL.md |
+| `--description` / `-d` | Description in Markdown, converted to HTML; a value opening with a block HTML tag is stored as given |
 | `--json` | JSON output |
 
 ### wi update
@@ -140,7 +140,7 @@ planecli wi update ISSUE [OPTIONS]
 | `--labels` | Comma-separated labels to set |
 | `--clear-labels` | Remove all labels |
 | `--name` | New title |
-| `--description` / `-d` | New description. Stored as raw HTML, not markdown |
+| `--description` / `-d` | New description (replaces the old one), Markdown or block HTML as in `wi create` |
 | `--json` | JSON output |
 
 ### wi delete
