@@ -6,6 +6,7 @@ from typing import Annotated
 
 import cyclopts
 from cyclopts import Parameter
+from rich.markup import escape
 
 from planecli.formatters import output
 
@@ -87,7 +88,9 @@ def login(
             hint="Run it in a terminal window, not through a pipe or a non-interactive shell.",
         )
     with tty:
-        console.print(f"Logging in to [bold]{url}[/] for workspace [bold]{slug}[/].")
+        console.print(
+            f"Logging in to [bold]{escape(str(url))}[/] for workspace [bold]{escape(str(slug))}[/]."
+        )
         if not email:
             tty.write("Email: ")
             tty.flush()
@@ -100,7 +103,10 @@ def login(
     finally:
         del password
     save_session(session)
-    console.print(f"[green]Logged in as {session.email}. Session saved to {SESSION_FILE}.[/]")
+    console.print(
+        f"[green]Logged in as {escape(str(session.email))}. Session saved to "
+        f"{escape(str(SESSION_FILE))}.[/]"
+    )
 
 
 @session_app.command
@@ -127,13 +133,13 @@ def logout(*, all_: Annotated[bool, Parameter(name="--all")] = False) -> None:
             raise ValidationError("No workspace selected.", hint="Pass --workspace/-w SLUG.")
         stored = load_session(slug)
         if stored is None:
-            console.print(f"No session stored for workspace '{slug}'.")
+            console.print(f"No session stored for workspace '{escape(str(slug))}'.")
             return
         targets = [stored]
     for stored in targets:
         sign_out(stored)
         delete_session(stored.workspace)
-        console.print(f"[green]Logged out of workspace '{stored.workspace}'.[/]")
+        console.print(f"[green]Logged out of workspace '{escape(str(stored.workspace))}'.[/]")
 
 
 @session_app.command

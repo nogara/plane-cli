@@ -11,6 +11,7 @@ import cyclopts
 from cyclopts import Parameter
 from loguru import logger
 from plane.errors import PlaneError
+from rich.markup import escape
 from rich.text import Text
 
 from planecli.api.async_sdk import create_client, run_sdk, run_sdk_once
@@ -479,7 +480,8 @@ async def list_(
                         raise result
                     console.print(
                         f"[yellow]Warning: Failed to fetch "
-                        f"{proj_dict.get('identifier', proj_dict['id'])}: {result}[/]"
+                        f"{escape(str(proj_dict.get('identifier', proj_dict['id'])))}: "
+                        f"{escape(str(result))}[/]"
                     )
                     continue
                 data.extend(result)
@@ -700,9 +702,9 @@ async def show(
             if rows:
                 output(rows, columns, title=title)
             elif rows == []:
-                console.print(f"{title}: (none)")
+                console.print(f"{escape(str(title))}: (none)")
             else:  # None -> fetch failed
-                console.print(f"{title}: (failed to load)")
+                console.print(f"{escape(str(title))}: (failed to load)")
 
 
 async def _secondary(what: str, coro):
@@ -1138,7 +1140,7 @@ async def delete(
     except PlaneError as e:
         raise handle_api_error(e)
 
-    console.print(f"[green]Work item '{item_name}' deleted.[/]")
+    console.print(f"[green]Work item '{escape(str(item_name))}' deleted.[/]")
 
 
 @wi_app.command
@@ -1240,4 +1242,4 @@ async def assign(
         raise handle_api_error(e)
 
     user_name = user.get("display_name") or user.get("first_name", "user")
-    console.print(f"[green]Work item assigned to {user_name}.[/]")
+    console.print(f"[green]Work item assigned to {escape(str(user_name))}.[/]")

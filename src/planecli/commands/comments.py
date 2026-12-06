@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 import cyclopts
 from cyclopts import Parameter
 from plane.errors import PlaneError
+from rich.markup import escape
 
 from planecli.api.async_sdk import run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
@@ -291,7 +292,7 @@ async def create(
     else:
         from planecli.formatters import console
 
-        console.print(f"[green]Comment added to {issue}.[/]")
+        console.print(f"[green]Comment added to {escape(str(issue))}.[/]")
 
 
 @comment_app.command
@@ -356,7 +357,7 @@ async def update(
     else:
         from planecli.formatters import console
 
-        console.print(f"[green]Comment updated on {issue}.[/]")
+        console.print(f"[green]Comment updated on {escape(str(issue))}.[/]")
 
 
 @comment_app.command

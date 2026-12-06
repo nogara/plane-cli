@@ -6,6 +6,7 @@ import os
 import sys
 
 import cyclopts
+from rich.markup import escape
 
 from planecli import __version__
 from planecli.exceptions import PlaneCLIError
@@ -122,7 +123,9 @@ def _pop_option(argv: list[str], long: str, short: str) -> str | None:
             return arg.split("=", 1)[1]
         if arg in (long, short):
             if i + 1 >= end:
-                error_console.print(f"[bold red]Error:[/] {long} needs a workspace name or slug.")
+                error_console.print(
+                    f"[bold red]Error:[/] {escape(str(long))} needs a workspace name or slug."
+                )
                 sys.exit(1)
             value = argv[i + 1]
             del argv[i : i + 2]
@@ -158,7 +161,7 @@ def configure() -> None:
         shutil.rmtree(cache_dir, ignore_errors=True)
         console.print("[dim]Cache cleared.[/]")
 
-    console.print(f"\n[green]Configuration saved to {CONFIG_FILE}[/]")
+    console.print(f"\n[green]Configuration saved to {escape(str(CONFIG_FILE))}[/]")
 
 
 def main() -> None:
@@ -193,9 +196,9 @@ def main() -> None:
     try:
         app()
     except PlaneCLIError as exc:
-        error_console.print(f"[bold red]Error:[/] {exc.message}")
+        error_console.print(f"[bold red]Error:[/] {escape(str(exc.message))}")
         if exc.hint:
-            error_console.print(f"[cyan]Hint:[/] {exc.hint}")
+            error_console.print(f"[cyan]Hint:[/] {escape(str(exc.hint))}")
         sys.exit(exc.exit_code)
     except KeyboardInterrupt:
         sys.exit(130)

@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 
 import cyclopts
 from cyclopts import Parameter
+from rich.markup import escape
 
 from planecli.api.pages import get_pages_backend, resolve_page
 from planecli.formatters import output, output_single
@@ -184,7 +185,10 @@ async def export(
     if target.exists() and not force:
         raise ValidationError(f"{target} exists.", hint="Pass --force to overwrite it.")
     target.write_text(body)
-    console.print(f"[green]Exported '{page.get('name')}' to {target} ({format}).[/]")
+    console.print(
+        f"[green]Exported '{escape(str(page.get('name')))}' to {escape(str(target))} "
+        f"({escape(str(format))}).[/]"
+    )
 
 
 @doc_app.command(alias="new")
@@ -297,4 +301,6 @@ async def delete(
     project_id = await _project_id(backend, project)
     page = await resolve_page(backend, project_id, document, exact=True)
     await backend.delete_page(project_id, page["id"])
-    console.print(f"[green]Document {page['id']} ('{page.get('name')}') deleted.[/]")
+    console.print(
+        f"[green]Document {escape(str(page['id']))} ('{escape(str(page.get('name')))}') deleted.[/]"
+    )

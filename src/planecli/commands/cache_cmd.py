@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 
 import cyclopts
+from rich.markup import escape
 
 from planecli.cache import get_cache_dir
 
@@ -22,6 +23,6 @@ def clear() -> None:
     cache_dir = get_cache_dir()
     if cache_dir.exists():
         shutil.rmtree(cache_dir, ignore_errors=True)
-        console.print(f"[green]Cache cleared: {cache_dir}[/]")
+        console.print(f"[green]Cache cleared: {escape(str(cache_dir))}[/]")
     else:
         console.print("[yellow]No cache directory found.[/]")

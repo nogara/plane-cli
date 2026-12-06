@@ -38,6 +38,11 @@ def _format_value(value: Any) -> str | Text:
     return Text(s)
 
 
+def _title(title: str | None) -> Text | None:
+    """Titles carry names and queries: as a str Rich would read brackets as markup."""
+    return None if title is None else Text(title)
+
+
 def output(
     data: Sequence[dict[str, Any]],
     columns: list[tuple[str, str]],
@@ -58,7 +63,7 @@ def output(
         sys.stdout.write("\n")
         return
 
-    table = Table(title=title, show_lines=True, padding=(0, 1))
+    table = Table(title=_title(title), show_lines=True, padding=(0, 1))
     for _, header in columns:
         table.add_column(header)
 
@@ -89,7 +94,7 @@ def output_single(
         sys.stdout.write("\n")
         return
 
-    table = Table(title=title, show_header=False, show_lines=True, padding=(0, 1))
+    table = Table(title=_title(title), show_header=False, show_lines=True, padding=(0, 1))
     table.add_column("Field", style="bold cyan", width=20)
     table.add_column("Value")
 
