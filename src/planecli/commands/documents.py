@@ -58,25 +58,36 @@ def _enrich_doc(data: dict) -> dict:
     return data
 
 
-def _read_body(content: str | None, file: str | None, html: bool) -> str | None:
-    """The new body as HTML, from --content or --file (- for stdin), or None."""
+def _read_body(content: str | None, file: str | None) -> str | None:
+    """The new body as given, from --content or --file (- for stdin), or None."""
     from planecli.exceptions import ValidationError
-    from planecli.utils.markdown_html import markdown_to_html
 
     if content is not None and file is not None:
         raise ValidationError("Pass --content or --file, not both.")
-    if file is not None:
-        try:
-            text = sys.stdin.read() if file == "-" else Path(file).read_text()
-        except OSError as e:
-            raise ValidationError(f"Cannot read {file}: {e.strerror}.")
-    elif content is not None:
-        text = content
-    else:
+    if file is None:
+        return content
+    try:
+        return sys.stdin.read() if file == "-" else Path(file).read_text()
+    except OSError as e:
+        raise ValidationError(f"Cannot read {file}: {e.strerror}.")
+
+
+async def _to_html(backend, text: str | None, html: bool, autolink: bool) -> str | None:
+    """The body as editor HTML; Markdown gets work item identifiers linked."""
+    from planecli.utils.markdown_html import markdown_to_html, work_item_prefixes
+
+    if text is None:
         return None
     if html:
         return text.strip() or "<p></p>"
-    return markdown_to_html(text)
+    # The project list is requested only when the text has something to link.
+    if not autolink or not work_item_prefixes(text):
+        return markdown_to_html(text)
+    return markdown_to_html(
+        text,
+        projects=await backend.project_identifiers(),
+        browse_url=f"{backend.base_url}/{backend.workspace}/browse/",
+    )
 
 
 async def _project_id(backend, project: str | None) -> str | None:
@@ -183,6 +194,7 @@ async def create(
     content: Annotated[str | None, Parameter(alias="-c")] = None,
     file: Annotated[str | None, Parameter(alias="-f")] = None,
     html: bool = False,
+    autolink: bool = True,
     project: Annotated[str | None, Parameter(alias="-p")] = None,
     json: bool = False,
 ) -> None:
@@ -198,13 +210,18 @@ async def create(
         Read the content from this file instead; - reads stdin.
     html
         The content is the editor HTML itself, not Markdown.
+    autolink
+        Link work item identifiers (ABC-123) of the workspace's projects in
+        Markdown content. Code, links and URLs are left alone.
     project
         Project to create the document in. Without it the token mode creates
         a workspace page.
     """
-    body = _read_body(content, file, html)
+    text = _read_body(content, file)
     backend = get_pages_backend()
-    page = await backend.create_page(await _project_id(backend, project), title, body)
+    project_id = await _project_id(backend, project)
+    body = await _to_html(backend, text, html, autolink)
+    page = await backend.create_page(project_id, title, body)
     output_single(_enrich_doc(page), DOC_FIELDS, title="Document Created", as_json=json)
 
 
@@ -216,6 +233,7 @@ async def update(
     content: Annotated[str | None, Parameter(alias="-c")] = None,
     file: Annotated[str | None, Parameter(alias="-f")] = None,
     html: bool = False,
+    autolink: bool = True,
     project: Annotated[str | None, Parameter(alias="-p")] = None,
     json: bool = False,
 ) -> None:
@@ -233,17 +251,21 @@ async def update(
         Read the new content from this file instead; - reads stdin.
     html
         The content is the editor HTML itself, not Markdown.
+    autolink
+        Link work item identifiers (ABC-123) of the workspace's projects in
+        Markdown content. Code, links and URLs are left alone.
     project
         Project name/ID (required for project-level pages).
     """
     from planecli.exceptions import ValidationError
 
-    body = _read_body(content, file, html)
-    if title is None and body is None:
+    text = _read_body(content, file)
+    if title is None and text is None:
         raise ValidationError("Nothing to update.", hint="Pass --title, --content or --file.")
     backend = get_pages_backend()
     project_id = await _project_id(backend, project)
     page = await resolve_page(backend, project_id, document)
+    body = await _to_html(backend, text, html, autolink)
     updated = await backend.update_page(project_id, page["id"], title, body)
     output_single(_enrich_doc(updated), DOC_FIELDS, title="Document Updated", as_json=json)
 

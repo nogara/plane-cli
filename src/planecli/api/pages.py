@@ -36,7 +36,9 @@ def _is_uuid(value: str) -> bool:
 class PagesBackend(Protocol):
     workspace: str
     mode: str
+    base_url: str  # of the web app, for links in page content
 
+    async def project_identifiers(self) -> set[str]: ...
     async def resolve_project(self, query: str) -> dict[str, Any]: ...
     async def list_pages(self, project_id: str) -> list[dict[str, Any]]: ...
     async def get_page(self, project_id: str | None, page_id: str) -> dict[str, Any]: ...
@@ -148,6 +150,21 @@ class TokenPages:
 
         self.config = get_config()
         self.workspace = self.config.workspace
+        # Plane's cloud serves the API and the web app on different hosts.
+        base_url = self.config.base_url
+        self.base_url = "https://app.plane.so" if base_url == "https://api.plane.so" else base_url
+
+    async def project_identifiers(self) -> set[str]:
+        from plane.errors import PlaneError
+
+        from planecli.api.client import handle_api_error
+        from planecli.cache import cached_list_projects
+
+        try:
+            projects = await cached_list_projects(self.workspace)
+        except PlaneError as e:
+            raise handle_api_error(e)
+        return {p["identifier"] for p in projects if p.get("identifier")}
 
     def _url(self, project_id: str | None, page_id: str | None = None) -> str:
         """Project page URL, or a workspace page URL when project_id is None."""
@@ -259,6 +276,17 @@ class SessionPages:
         self.workspace = stored.workspace
         self.base_url = stored.base_url
         self._user_id: str | None = None
+        self._projects: list[dict[str, Any]] | None = None
+
+    async def _list_projects(self) -> list[dict[str, Any]]:
+        """The workspace's projects, requested once per command."""
+        if self._projects is None:
+            path = f"/api/workspaces/{self.workspace}/projects/"
+            self._projects = await self._run(self.client.get, path) or []
+        return self._projects
+
+    async def project_identifiers(self) -> set[str]:
+        return {p["identifier"] for p in await self._list_projects() if p.get("identifier")}
 
     def _pages(self, project_id: str | None, page_id: str | None = None) -> str:
         if not project_id:
@@ -283,7 +311,7 @@ class SessionPages:
                 if e.status_code == 404:
                     raise ResourceNotFoundError("Project", query)
                 raise
-        projects = await self._run(self.client.get, base) or []
+        projects = await self._list_projects()
         for p in projects:
             if (p.get("identifier") or "").upper() == query.upper():
                 return p
