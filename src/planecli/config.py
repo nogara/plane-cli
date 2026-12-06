@@ -107,6 +107,35 @@ def set_cli_workspace(name: str | None) -> None:
     _cli_workspace = name
 
 
+def resolve_workspace_target(workspace: str | None = None) -> tuple[str | None, str | None]:
+    """The selected workspace slug and its base URL, without requiring an API key.
+
+    Same selection as ``load_config`` (argument, --workspace/-w, PLANE_WORKSPACE,
+    the file's default; a ``[section]`` name maps to its slug). Used by the
+    session login and the Pages session mode, which work with no API token.
+
+    The base URL comes from PLANE_BASE_URL, the section, or the top level, but
+    an ad-hoc slug (neither the default nor a section) gets the top-level URL
+    only from the environment: login must not send a password to the default
+    instance for a workspace that may live elsewhere.
+    """
+    file_values, sections = _parse_config_file()
+    chosen = workspace or _cli_workspace or os.environ.get("PLANE_WORKSPACE")
+    slug = chosen or file_values.get("workspace")
+    profile: dict[str, str] = {}
+    known = slug is not None and slug == file_values.get("workspace")
+    if slug in sections:
+        profile = sections[slug]
+        slug = profile.get("workspace") or slug
+        known = True
+    base_url = (
+        os.environ.get("PLANE_BASE_URL")
+        or profile.get("base_url")
+        or (file_values.get("base_url") if known else None)
+    )
+    return slug, base_url.rstrip("/") if base_url else None
+
+
 def save_config(base_url: str, api_key: str, workspace: str) -> None:
     """Save config to ~/.plane_api with restricted permissions."""
     content = f"base_url={base_url}\napi_key={api_key}\nworkspace={workspace}\n"

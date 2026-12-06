@@ -226,7 +226,18 @@ planecli doc update "API Spec" --content "Updated content" -p "Frontend"
 
 # Delete a document
 planecli doc delete "API Spec" -p "Frontend"
+
+# Export a document as Markdown (or --format html)
+planecli doc export "API Spec" -p "Frontend" -o api-spec.md
+
+# Instances whose API token cannot reach Pages: log in once (password is prompted)
+planecli session login -w my-workspace --base-url https://plane.example.com
 ```
+
+Some self-hosted instances answer 404 on every `/api/v1/` pages endpoint. After
+`planecli session login`, every `doc` command for that workspace uses the web app's
+session instead of the API token; only the session cookie is stored, in
+`~/.plane_sessions` (mode 0600). See [ADR-0010](docs/adr/0010-pages-through-a-browser-session.md).
 
 ### Intake
 

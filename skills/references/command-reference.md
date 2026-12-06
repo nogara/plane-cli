@@ -9,6 +9,7 @@
 - [Labels](#labels)
 - [States](#states)
 - [Documents](#documents)
+- [Session](#session-mode-instances-where-the-token-cannot-reach-pages)
 - [Comments](#comments)
 - [Attachments](#attachments)
 - [Links](#links)
@@ -38,6 +39,7 @@ Environment variable `PLANE_WORKSPACE=NAME` selects the workspace for a whole sh
 | `work-item` | `wi`, `issues`, `issue` |
 | `project` | `projects` |
 | `document` | `doc`, `docs`, `documents` |
+| `session` | `sessions` |
 | `comment` | `comments` |
 | `attachment` | `attachments` |
 | `link` | `links` |
@@ -290,11 +292,45 @@ Command group: `planecli doc` (aliases: `document`, `documents`, `docs`)
 
 ```
 planecli doc ls -p PROJECT
-planecli doc show TITLE -p PROJECT
-planecli doc create --title TITLE --content CONTENT -p PROJECT
-planecli doc update TITLE --content CONTENT -p PROJECT
-planecli doc delete TITLE -p PROJECT
+planecli doc show DOC -p PROJECT [--format markdown|html]
+planecli doc export DOC -p PROJECT -o FILE [--format markdown|html] [--force]
+planecli doc create --title TITLE [--content MARKDOWN | --file/-f PATH] [--html] -p PROJECT
+planecli doc update DOC [--title TITLE] [--content MARKDOWN | --file/-f PATH] [--html] -p PROJECT
+planecli doc delete DOC -p PROJECT
 ```
+
+DOC is a document UUID or title (exact, case-insensitive, then fuzzy; two pages with
+the same title fail and ask for the UUID). Content is Markdown, converted to HTML
+(headings, lists, tables, code blocks); `--html` sends it as editor HTML unchanged.
+`--file -` reads stdin. `update` replaces the whole content.
+
+`show --json` carries both `description_html` and `description_markdown`.
+`export` writes the body to a file (`-o -` writes it to stdout) and never prints
+anything else to stdout. `delete` archives the page, checks the archive took, then
+deletes it permanently; it needs the page owner or a project admin.
+
+### Session mode (instances where the token cannot reach Pages)
+
+Some Plane instances answer `404 Page not found` on every `/api/v1/` pages endpoint.
+There, log in once with email and password; every `doc` command for that workspace
+then uses the web app's session instead of the API token, and needs no API key.
+
+```
+planecli session login -w WORKSPACE [--base-url URL] [--email/-e EMAIL]
+planecli session status [--check] [--json]
+planecli session logout -w WORKSPACE | --all
+```
+
+- `login` prompts for the password on the terminal (never a flag or env var) and must
+  be run by a person in an interactive terminal. `--base-url` is required unless the
+  workspace is configured in `~/.plane_api`.
+- Only the session cookie is kept, in `~/.plane_sessions` (mode 0600, one entry per
+  workspace slug). No command prints it.
+- An expired session fails with exit 2 and the `session login` command to re-run.
+- Writes go through the same endpoint Plane's collaborative editor saves through, so
+  the change shows in the web editor. A page open in someone's editor at that moment
+  can overwrite the write with their next edit; the CLI reports a mismatch when it sees one.
+- Session mode reaches project pages only (`-p` is required).
 
 ## Comments
 

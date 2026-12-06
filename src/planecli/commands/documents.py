@@ -1,25 +1,28 @@
-"""Document / page commands."""
+"""Document / page commands.
+
+Pages go through one of two transports (see ``planecli.api.pages`` and
+ADR-0010): the API token, or a browser session stored by
+``planecli session login`` for the selected workspace.
+"""
 
 from __future__ import annotations
 
-import asyncio
-from datetime import date
-from typing import Annotated
+import sys
+from pathlib import Path
+from typing import Annotated, Literal
 
 import cyclopts
 from cyclopts import Parameter
-from plane.errors import PlaneError
 
-from planecli.api.async_sdk import run_sdk
-from planecli.api.client import get_client, get_workspace, handle_api_error
+from planecli.api.pages import get_pages_backend, resolve_page
 from planecli.formatters import output, output_single
-from planecli.utils.body_html import body_to_html
-from planecli.utils.resolve import resolve_project_async
 
 doc_app = cyclopts.App(
     name=["document", "documents", "doc", "docs"],
     help="Manage project documents / pages.",
 )
+
+BodyFormat = Literal["markdown", "html"]
 
 DOC_COLUMNS = [
     ("id", "ID"),
@@ -28,25 +31,58 @@ DOC_COLUMNS = [
     ("updated_at", "Updated"),
 ]
 
-DOC_FIELDS = [
-    ("id", "UUID"),
-    ("name", "Title"),
-    ("content_text", "Content"),
-    ("created_at", "Created"),
-    ("updated_at", "Updated"),
-]
+
+def _doc_fields(fmt: BodyFormat = "markdown") -> list[tuple[str, str]]:
+    return [
+        ("id", "UUID"),
+        ("name", "Title"),
+        ("description_markdown" if fmt == "markdown" else "description_html", "Content"),
+        ("created_at", "Created"),
+        ("updated_at", "Updated"),
+    ]
+
+
+DOC_FIELDS = _doc_fields()
 
 
 def _enrich_doc(data: dict) -> dict:
-    """Add convenience fields to a document dict."""
-    desc_html = data.get("description_html") or ""
-    if desc_html:
-        import re
+    """Add description_markdown and the plain-text content_text to a document dict."""
+    import re
 
-        data["content_text"] = re.sub(r"<[^>]+>", "", desc_html).strip()
-    else:
-        data["content_text"] = ""
+    from planecli.utils.html_markdown import html_to_markdown
+
+    data = {**data}
+    desc_html = data.get("description_html") or ""
+    data["content_text"] = re.sub(r"<[^>]+>", "", desc_html).strip() if desc_html else ""
+    data["description_markdown"] = html_to_markdown(desc_html) if desc_html else ""
     return data
+
+
+def _read_body(content: str | None, file: str | None, html: bool) -> str | None:
+    """The new body as HTML, from --content or --file (- for stdin), or None."""
+    from planecli.exceptions import ValidationError
+    from planecli.utils.markdown_html import markdown_to_html
+
+    if content is not None and file is not None:
+        raise ValidationError("Pass --content or --file, not both.")
+    if file is not None:
+        try:
+            text = sys.stdin.read() if file == "-" else Path(file).read_text()
+        except OSError as e:
+            raise ValidationError(f"Cannot read {file}: {e.strerror}.")
+    elif content is not None:
+        text = content
+    else:
+        return None
+    if html:
+        return text.strip() or "<p></p>"
+    return markdown_to_html(text)
+
+
+async def _project_id(backend, project: str | None) -> str | None:
+    if project is None:
+        return None
+    return (await backend.resolve_project(project))["id"]
 
 
 @doc_app.command(name="list", alias="ls")
@@ -55,53 +91,23 @@ async def list_(
     project: Annotated[str | None, Parameter(alias="-p")] = None,
     json: bool = False,
 ) -> None:
-    """List documents.
+    """List a project's documents.
 
     Parameters
     ----------
     project
-        Project name, identifier, or UUID. If not specified, lists workspace pages.
-
-    Note: The SDK has limited page listing support. This command uses direct API calls
-    as a fallback.
+        Project name, identifier, or UUID.
     """
-    import requests
-
     from planecli.exceptions import ValidationError
 
-    try:
-        client = get_client()
-        workspace = get_workspace()
-
-        if project:
-            proj = await resolve_project_async(project, client, workspace)
-            project_id = proj["id"]
-            # Use direct API call since SDK doesn't have list_project_pages
-            from planecli.api.client import get_config
-
-            config = get_config()
-            url = f"{config.base_url}/api/v1/workspaces/{workspace}/projects/{project_id}/pages/"
-            headers = {"X-Api-Key": config.api_key}
-            resp = await asyncio.to_thread(requests.get, url, headers=headers, timeout=30)
-            resp.raise_for_status()
-            resp_data = resp.json()
-            # Handle paginated response
-            if isinstance(resp_data, dict) and "results" in resp_data:
-                pages = resp_data["results"]
-            elif isinstance(resp_data, list):
-                pages = resp_data
-            else:
-                pages = []
-        else:
-            raise ValidationError(
-                "Project is required for listing documents.",
-                hint="Use --project <name-or-id> to specify the project.",
-            )
-    except PlaneError as e:
-        raise handle_api_error(e)
-
-    data = [_enrich_doc(p if isinstance(p, dict) else p.model_dump()) for p in pages]
-    output(data, DOC_COLUMNS, title="Documents", as_json=json)
+    if project is None:
+        raise ValidationError(
+            "Project is required for listing documents.",
+            hint="Use --project <name-or-id> to specify the project.",
+        )
+    backend = get_pages_backend()
+    pages = await backend.list_pages(await _project_id(backend, project))
+    output(pages, DOC_COLUMNS, title="Documents", as_json=json)
 
 
 @doc_app.command(alias="read")
@@ -109,35 +115,65 @@ async def show(
     document: str,
     *,
     project: Annotated[str | None, Parameter(alias="-p")] = None,
+    format: BodyFormat = "markdown",
     json: bool = False,
 ) -> None:
-    """Show document details.
+    """Show a document.
 
     Parameters
     ----------
     document
-        Document UUID.
+        Document UUID or title.
     project
         Project name/ID (required for project-level pages).
+    format
+        How the table shows the content: markdown (default) or the raw editor
+        html. JSON always carries description_html and description_markdown.
     """
-    try:
-        client = get_client()
-        workspace = get_workspace()
+    backend = get_pages_backend()
+    page = await resolve_page(backend, await _project_id(backend, project), document)
+    output_single(_enrich_doc(page), _doc_fields(format), title="Document Details", as_json=json)
 
-        if project:
-            proj = await resolve_project_async(project, client, workspace)
-            project_id = proj["id"]
-            page = await run_sdk(
-                client.pages.retrieve_project_page, workspace, project_id, document
-            )
-        else:
-            page = await run_sdk(client.pages.retrieve_workspace_page, workspace, document)
 
-        data = _enrich_doc(page.model_dump())
-    except PlaneError as e:
-        raise handle_api_error(e)
+@doc_app.command
+async def export(
+    document: str,
+    *,
+    output_path: Annotated[str, Parameter(name=["--output", "-o"])],
+    project: Annotated[str | None, Parameter(alias="-p")] = None,
+    format: BodyFormat = "markdown",
+    force: bool = False,
+) -> None:
+    """Export a document's content to a file as Markdown or raw HTML.
 
-    output_single(data, DOC_FIELDS, title="Document Details", as_json=json)
+    Parameters
+    ----------
+    document
+        Document UUID or title.
+    output_path
+        File to write; - writes to stdout.
+    project
+        Project name/ID (required for project-level pages).
+    format
+        markdown (default) or html, the editor HTML exactly as stored.
+    force
+        Overwrite the output file if it exists.
+    """
+    from planecli.exceptions import ValidationError
+    from planecli.formatters import console
+
+    backend = get_pages_backend()
+    page = _enrich_doc(await resolve_page(backend, await _project_id(backend, project), document))
+    body = page["description_markdown"] if format == "markdown" else page["description_html"]
+    body = (body or "").rstrip("\n") + "\n"
+    if output_path == "-":
+        sys.stdout.write(body)
+        return
+    target = Path(output_path)
+    if target.exists() and not force:
+        raise ValidationError(f"{target} exists.", hint="Pass --force to overwrite it.")
+    target.write_text(body)
+    console.print(f"[green]Exported '{page.get('name')}' to {target} ({format}).[/]")
 
 
 @doc_app.command(alias="new")
@@ -145,6 +181,8 @@ async def create(
     *,
     title: str,
     content: Annotated[str | None, Parameter(alias="-c")] = None,
+    file: Annotated[str | None, Parameter(alias="-f")] = None,
+    html: bool = False,
     project: Annotated[str | None, Parameter(alias="-p")] = None,
     json: bool = False,
 ) -> None:
@@ -155,35 +193,19 @@ async def create(
     title
         Document title.
     content
-        Document content (plain text / markdown, converted to HTML).
+        Document content, Markdown (converted to HTML).
+    file
+        Read the content from this file instead; - reads stdin.
+    html
+        The content is the editor HTML itself, not Markdown.
     project
-        Project to create the document in. If not specified, creates a workspace page.
+        Project to create the document in. Without it the token mode creates
+        a workspace page.
     """
-    from plane.models.pages import CreatePage
-
-    try:
-        client = get_client()
-        workspace = get_workspace()
-
-        # description_html is a required SDK field — omitting it crashes
-        # CreatePage construction even for an empty body.
-        page_data = CreatePage(
-            name=title,
-            description_html=body_to_html(content) if content is not None else "<p></p>",
-        )
-
-        if project:
-            proj = await resolve_project_async(project, client, workspace)
-            project_id = proj["id"]
-            page = await run_sdk(client.pages.create_project_page, workspace, project_id, page_data)
-        else:
-            page = await run_sdk(client.pages.create_workspace_page, workspace, page_data)
-
-        data = _enrich_doc(page.model_dump())
-    except PlaneError as e:
-        raise handle_api_error(e)
-
-    output_single(data, DOC_FIELDS, title="Document Created", as_json=json)
+    body = _read_body(content, file, html)
+    backend = get_pages_backend()
+    page = await backend.create_page(await _project_id(backend, project), title, body)
+    output_single(_enrich_doc(page), DOC_FIELDS, title="Document Created", as_json=json)
 
 
 @doc_app.command
@@ -192,57 +214,38 @@ async def update(
     *,
     title: str | None = None,
     content: Annotated[str | None, Parameter(alias="-c")] = None,
+    file: Annotated[str | None, Parameter(alias="-f")] = None,
+    html: bool = False,
     project: Annotated[str | None, Parameter(alias="-p")] = None,
     json: bool = False,
 ) -> None:
-    """Update a document.
+    """Update a document's title and/or content (the content is replaced).
 
     Parameters
     ----------
     document
-        Document UUID.
+        Document UUID or title.
     title
         New document title.
     content
-        New content (plain text / markdown).
+        New content, Markdown (converted to HTML).
+    file
+        Read the new content from this file instead; - reads stdin.
+    html
+        The content is the editor HTML itself, not Markdown.
     project
         Project name/ID (required for project-level pages).
-
-    Note: Uses direct API call since the SDK doesn't support page updates.
     """
-    import requests
+    from planecli.exceptions import ValidationError
 
-    try:
-        client = get_client()
-        workspace = get_workspace()
-        from planecli.api.client import get_config
-
-        config = get_config()
-
-        update_payload: dict = {}
-        if title:
-            update_payload["name"] = title
-        if content is not None:
-            update_payload["description_html"] = body_to_html(content)
-
-        if project:
-            proj = await resolve_project_async(project, client, workspace)
-            project_id = proj["id"]
-            base = f"{config.base_url}/api/v1/workspaces/{workspace}"
-            url = f"{base}/projects/{project_id}/pages/{document}/"
-        else:
-            url = f"{config.base_url}/api/v1/workspaces/{workspace}/pages/{document}/"
-
-        headers = {"X-Api-Key": config.api_key, "Content-Type": "application/json"}
-        resp = await asyncio.to_thread(
-            requests.patch, url, headers=headers, json=update_payload, timeout=30
-        )
-        resp.raise_for_status()
-        data = _enrich_doc(resp.json())
-    except PlaneError as e:
-        raise handle_api_error(e)
-
-    output_single(data, DOC_FIELDS, title="Document Updated", as_json=json)
+    body = _read_body(content, file, html)
+    if title is None and body is None:
+        raise ValidationError("Nothing to update.", hint="Pass --title, --content or --file.")
+    backend = get_pages_backend()
+    project_id = await _project_id(backend, project)
+    page = await resolve_page(backend, project_id, document)
+    updated = await backend.update_page(project_id, page["id"], title, body)
+    output_single(_enrich_doc(updated), DOC_FIELDS, title="Document Updated", as_json=json)
 
 
 @doc_app.command
@@ -251,60 +254,23 @@ async def delete(
     *,
     project: Annotated[str | None, Parameter(alias="-p")] = None,
 ) -> None:
-    """Delete (trash) a document.
+    """Delete a document: archive it, then delete it permanently.
+
+    Plane deletes only archived pages, so this archives first and verifies the
+    archive took before deleting. Archiving needs the page owner or a project
+    admin. Not prompted (ADR-0008).
 
     Parameters
     ----------
     document
-        Document UUID.
+        Document UUID or title.
     project
         Project name/ID (required for project-level pages).
-
-    Note: The API only deletes pages that are already archived, and silently
-    ignores unknown fields on the archive request — so this PATCHes archived_at
-    (today, YYYY-MM-DD), verifies the response actually carries it, and only
-    then DELETEs.
     """
-    import requests
-
-    from planecli.exceptions import APIError
     from planecli.formatters import console
 
-    try:
-        client = get_client()
-        workspace = get_workspace()
-        from planecli.api.client import get_config
-
-        config = get_config()
-
-        if project:
-            proj = await resolve_project_async(project, client, workspace)
-            project_id = proj["id"]
-            base = f"{config.base_url}/api/v1/workspaces/{workspace}"
-            url = f"{base}/projects/{project_id}/pages/{document}/"
-        else:
-            url = f"{config.base_url}/api/v1/workspaces/{workspace}/pages/{document}/"
-
-        today = date.today().isoformat()
-        headers = {"X-Api-Key": config.api_key, "Content-Type": "application/json"}
-        # A 200 alone is not proof the archive happened — the API answers 200
-        # and ignores unknown fields, so verify archived_at came back set.
-        resp = await asyncio.to_thread(
-            requests.patch,
-            url,
-            headers=headers,
-            json={"archived_at": today},
-            timeout=30,
-        )
-        resp.raise_for_status()
-        if resp.json().get("archived_at") != today:
-            raise APIError(
-                "the document was not archived, so it was not deleted. "
-                "Archiving may require a higher project role."
-            )
-        resp = await asyncio.to_thread(requests.delete, url, headers=headers, timeout=30)
-        resp.raise_for_status()
-    except PlaneError as e:
-        raise handle_api_error(e)
-
-    console.print(f"[green]Document {document} deleted.[/]")
+    backend = get_pages_backend()
+    project_id = await _project_id(backend, project)
+    page = await resolve_page(backend, project_id, document)
+    await backend.delete_page(project_id, page["id"])
+    console.print(f"[green]Document {page['id']} ('{page.get('name')}') deleted.[/]")

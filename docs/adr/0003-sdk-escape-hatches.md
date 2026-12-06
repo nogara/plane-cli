@@ -29,7 +29,7 @@ Chosen option: **A**, because the SDK is correct for the large majority of calls
 The three escape hatches:
 
 1. **Work items — raw `_get()`.** Resolvers call `client.work_items._get(path)`, the SDK's low-level HTTP accessor, which returns a **plain dict** and skips `WorkItemDetail` validation. This is used for UUID lookups, `ABC-123` identifier lookups, and cross-project lookups in `utils/resolve.py`. Each site carries a `NOTE:` explaining that the API returns `assignees`/`labels` as UUID strings.
-2. **Documents (Pages) — direct HTTP.** `commands/documents.py` calls the Plane HTTP API directly with `requests` and an `X-Api-Key` header, run through `run_sdk(requests.get, ...)` so it still gets the thread-pool + retry treatment from [ADR-0001](0001-async-wrapper-over-sync-sdk.md).
+2. **Documents (Pages) — direct HTTP.** `api/pages.py` (`TokenPages`) calls the Plane HTTP API directly with `requests` and an `X-Api-Key` header, in a worker thread. Where the public API does not serve Pages at all, a browser session takes over — see [ADR-0010](0010-pages-through-a-browser-session.md).
 3. **Estimate points — derive from work items.** `cached_list_estimate_points` fetches work items with `expand=estimate_point` (again via raw `_get()`, since expansion turns `estimate_point` from a string into a dict and breaks SDK validation) and collects the unique `{id, value}` pairs. `resolve_estimate_point_async` then maps a requested value to its UUID.
 
 ## Consequences
@@ -47,4 +47,4 @@ The three escape hatches:
 
 ## Confirmation
 
-Every bypass is marked with a `NOTE:` comment at its call site (grep for `_get(` in `utils/resolve.py` and `cache.py`, and the `X-Api-Key` header in `commands/documents.py`). If a future `plane-sdk` release fixes `WorkItemDetail` validation or adds Pages/estimate-point endpoints, those NOTEs are the checklist for removing the workarounds.
+Every bypass is marked with a `NOTE:` comment at its call site (grep for `_get(` in `utils/resolve.py` and `cache.py`, and the `X-Api-Key` header in `api/pages.py`). If a future `plane-sdk` release fixes `WorkItemDetail` validation or adds Pages/estimate-point endpoints, those NOTEs are the checklist for removing the workarounds.
