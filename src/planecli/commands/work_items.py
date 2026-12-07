@@ -18,6 +18,7 @@ from planecli.api.async_sdk import create_client, run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.formatters import output, output_single
 from planecli.utils.colors import PRIORITY_COLORS, colorize, lighten_hex
+from planecli.utils.markdown_html import editor_html
 from planecli.utils.resolve import (
     resolve_estimate_point_async,
     resolve_label_async,
@@ -28,9 +29,6 @@ from planecli.utils.resolve import (
     resolve_work_item_across_projects_async,
     resolve_work_item_async,
 )
-
-# A description that opens with a block tag is editor HTML already.
-_BLOCK_HTML = re.compile(r"<(p|h[1-6]|ul|ol|div|table|pre|blockquote|hr|img|figure)[\s/>]", re.I)
 
 
 async def _partial_create(
@@ -51,14 +49,6 @@ async def _partial_create(
         f"Work item {label} ({data['id']}) was created, but {step} failed: {reason}. "
         "Do not run create again; finish this step on the existing item."
     )
-
-
-def _description_html(text: str) -> str:
-    """The editor HTML for a --description value: HTML as given, else from Markdown."""
-    from planecli.utils.markdown_html import markdown_to_html
-
-    stripped = text.strip()
-    return stripped if _BLOCK_HTML.match(stripped) else markdown_to_html(text)
 
 
 def _unwrap_div(html: str) -> str:
@@ -812,7 +802,7 @@ async def create(
         create_data = CreateWorkItem(name=title)
 
         if description is not None:
-            create_data.description_html = _description_html(description)
+            create_data.description_html = editor_html(description)
 
         if start_date:
             create_data.start_date = start_date
@@ -1012,7 +1002,7 @@ async def update(
             from planecli.commands.attachments import embed_html, upload_embed_image
 
             parts = [
-                _description_html(description)
+                editor_html(description)
                 if description is not None
                 else _unwrap_div(item_data.get("description_html") or "")
             ]
@@ -1024,7 +1014,7 @@ async def update(
             update_data.description_html = "".join(parts)
 
         if description is not None and not image:
-            update_data.description_html = _description_html(description)
+            update_data.description_html = editor_html(description)
 
         if priority:
             priority_map = {"0": "none", "1": "urgent", "2": "high", "3": "medium", "4": "low"}

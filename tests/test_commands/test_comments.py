@@ -7,77 +7,100 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from plane.errors import PlaneError
 
-from planecli.commands.comments import _body_to_html, _enrich_comment
+from planecli.commands.comments import _enrich_comment
 
 
-def test_body_to_html_wraps_single_line_in_one_paragraph():
-    assert _body_to_html("hello") == "<p>hello</p>"
+async def _posted(body: str, command: str = "create") -> str:
+    """The comment_html that comment create/update sends for a --body value."""
+    from planecli.commands import comments
+
+    sdk = AsyncMock(return_value=MagicMock(model_dump=lambda: {"id": "c1"}))
+    resolve = AsyncMock(return_value=({"id": "item-1"}, "p1"))
+    with (
+        patch.object(comments, "get_client"),
+        patch.object(comments, "get_workspace", return_value="ws"),
+        patch.object(comments, "resolve_work_item_across_projects_async", resolve),
+        patch.object(comments, "run_sdk", sdk),
+        patch.object(comments, "run_sdk_once", sdk),
+        patch("planecli.cache.invalidate_resource", new_callable=AsyncMock),
+    ):
+        if command == "create":
+            await comments.create("ABC-1", body=body)
+        else:
+            await comments.update("c1", issue="ABC-1", body=body)
+    return sdk.await_args.args[-1].comment_html
 
 
-def test_body_to_html_splits_blank_lines_into_paragraphs():
-    body = "first\n\nsecond\n\n\nthird"
-    assert _body_to_html(body) == "<p>first</p><p>second</p><p>third</p>"
+def _a(url: str) -> str:
+    return f'<a href="{url}">{url}</a>'
 
 
-def test_body_to_html_converts_single_newline_to_br():
-    body = "追加修复：\n1) first\n2) second"
-    assert _body_to_html(body) == "<p>追加修复：<br/>1) first<br/>2) second</p>"
+@pytest.mark.parametrize("command", ["create", "update"])
+@pytest.mark.parametrize(
+    "body, expected",
+    [
+        ("[texto](https://a/1)", '<p><a href="https://a/1">texto</a></p>'),
+        ("**https://a/1**", f"<p><strong>{_a('https://a/1')}</strong></p>"),
+        ("**bold**", "<p><strong>bold</strong></p>"),
+        ("- a\n- https://b/2", f"<ul><li>a</li><li>{_a('https://b/2')}</li></ul>"),
+        ("1. a\n2. b", "<ol><li>a</li><li>b</li></ol>"),
+        ("``a ` b``", "<p><code>a ` b</code></p>"),
+        ("~~~\nx < y\n~~~", "<pre><code>x &lt; y\n</code></pre>"),
+        ("one\ntwo", "<p>one two</p>"),
+    ],
+)
+async def test_comment_body_is_markdown(command, body, expected):
+    assert await _posted(body, command) == expected
 
 
-def test_body_to_html_linkifies_bare_url():
-    body = "PR https://github.com/owner/repo/pull/12"
-    assert (
-        _body_to_html(body) == '<p>PR <a href="https://github.com/owner/repo/pull/12">'
-        "https://github.com/owner/repo/pull/12</a></p>"
-    )
+@pytest.mark.parametrize(
+    "body, expected",
+    [
+        ("see https://a/1, ok", f"<p>see {_a('https://a/1')}, ok</p>"),
+        ("见 https://a/1。下一条", f"<p>见 {_a('https://a/1')}。下一条</p>"),
+        (
+            "https://a/x_y_z?p=1&q=2",
+            f"<p>{_a('https://a/x_y_z?p=1&amp;q=2')}</p>",
+        ),
+        ("<https://a/1>", f"<p>{_a('https://a/1')}</p>"),
+        ("`https://a/1`", "<p><code>https://a/1</code></p>"),
+        ("```\nhttps://a/1\n```", "<pre><code>https://a/1\n</code></pre>"),
+        (
+            "[see https://y](https://x)",
+            '<p><a href="https://x">see https://y</a></p>',
+        ),
+        (
+            '<a href="https://x">x</a> and https://y',
+            f'<p><a href="https://x">x</a> and {_a("https://y")}</p>',
+        ),
+        ("ABC-123", "<p>ABC-123</p>"),
+    ],
+)
+async def test_comment_body_links_bare_urls_only_in_prose(body, expected):
+    assert await _posted(body) == expected
 
 
-def test_body_to_html_keeps_trailing_punctuation_out_of_link():
-    body = "见 https://example.com/a。下一条"
-    assert (
-        _body_to_html(body)
-        == '<p>见 <a href="https://example.com/a">https://example.com/a</a>。下一条</p>'
-    )
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<p>**kept** https://a/1</p>",
+        '<ul>\n<li><a href="https://x">https://y</a></li>\n</ul>',
+    ],
+)
+async def test_comment_body_in_block_html_is_stored_as_given(body):
+    assert await _posted(f"  {body}\n") == body
 
 
-def test_body_to_html_does_not_double_link_existing_anchor():
-    body = '<a href="https://example.com">https://example.com</a>'
-    assert _body_to_html(body) == f"<p>{body}</p>"
-
-
-def test_body_to_html_linkifies_multiple_urls_in_one_line():
-    body = "Issue https://a/1\nPR https://b/2"
-    assert (
-        _body_to_html(body) == '<p>Issue <a href="https://a/1">https://a/1</a><br/>'
-        'PR <a href="https://b/2">https://b/2</a></p>'
-    )
-
-
-def test_body_to_html_converts_inline_backticks_to_code():
-    body = "分支 `feat/x`，已推送"
-    assert _body_to_html(body) == "<p>分支 <code>feat/x</code>，已推送</p>"
-
-
-def test_body_to_html_escapes_html_inside_inline_code():
-    body = "存 `<p>` 标签"
-    assert _body_to_html(body) == "<p>存 <code>&lt;p&gt;</code> 标签</p>"
-
-
-def test_body_to_html_does_not_linkify_url_inside_code():
-    body = "`https://a/1` 是内部地址"
-    assert _body_to_html(body) == "<p><code>https://a/1</code> 是内部地址</p>"
-
-
-def test_body_to_html_converts_fenced_block_to_pre():
-    body = "前\n\n```\ncode <b>x</b>\n```\n\n后"
-    assert (
-        _body_to_html(body) == "<p>前</p><pre><code>code &lt;b&gt;x&lt;/b&gt;</code></pre><p>后</p>"
-    )
-
-
-def test_body_to_html_fenced_block_ignores_language_hint():
-    body = "```python\nprint(1)\n```"
-    assert _body_to_html(body) == "<pre><code>print(1)</code></pre>"
+@pytest.mark.parametrize(
+    "body",
+    [
+        '<a href="https://x">see https://y</a>',
+        '<a href="https://x">\nhttps://y</a>',
+        '<img alt="from https://y" src="a1">',
+    ],
+)
+async def test_comment_body_never_links_inside_a_link_or_a_tag(body):
+    assert (await _posted(body)).count("<a ") == body.count("<a ")
 
 
 def test_enrich_comment_resolves_actor_name_from_members_map():
@@ -355,21 +378,3 @@ def test_enrich_comment_carries_the_text_once_and_decoded():
     assert result["body_markdown"] == "a `<div>` & more"
     assert "body_text" not in result
     assert "comment_stripped" not in result
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        '<a href="https://x">see https://y</a>',
-        '<a href="https://x">\nhttps://y</a>',
-        '<img alt="from https://y" src="a1">',
-    ],
-)
-def test_body_to_html_never_links_inside_a_link_or_a_tag(body):
-    assert _body_to_html(body) == f"<p>{body.replace(chr(10), '<br/>')}</p>"
-
-
-def test_body_to_html_still_links_after_an_existing_anchor():
-    assert _body_to_html('<a href="https://x">x</a> and https://y') == (
-        '<p><a href="https://x">x</a> and <a href="https://y">https://y</a></p>'
-    )

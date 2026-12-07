@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from planecli.commands.documents import _enrich_doc
-from planecli.utils.body_html import body_to_html
 
 
 def test_enrich_doc_strips_html_to_text():
@@ -20,38 +19,6 @@ def test_enrich_doc_strips_html_to_text():
 def test_enrich_doc_empty_description():
     data = _enrich_doc({"id": "p1", "name": "Doc", "description_html": None})
     assert data["content_text"] == ""
-
-
-def test_body_to_html_blank_lines_split_paragraphs():
-    assert body_to_html("one\n\n\ntwo") == "<p>one</p><p>two</p>"
-
-
-def test_body_to_html_single_newline_becomes_br():
-    assert body_to_html("one\ntwo") == "<p>one<br/>two</p>"
-
-
-def test_body_to_html_linkifies_bare_urls():
-    html = body_to_html("see https://example.com/a, ok")
-    assert html == '<p>see <a href="https://example.com/a">https://example.com/a</a>, ok</p>'
-
-
-def test_body_to_html_linkify_keeps_trailing_punctuation_outside_anchor():
-    html = body_to_html("visit https://plane.so.")
-    assert html == '<p>visit <a href="https://plane.so">https://plane.so</a>.</p>'
-
-
-def test_body_to_html_backticks_become_code():
-    assert body_to_html("run `make test` now") == "<p>run <code>make test</code> now</p>"
-
-
-def test_body_to_html_inline_code_is_escaped_and_not_linkified():
-    html = body_to_html("use `https://x.io <b>` here")
-    assert html == "<p>use <code>https://x.io &lt;b&gt;</code> here</p>"
-
-
-def test_body_to_html_fenced_block_becomes_pre_code():
-    html = body_to_html("before\n\n```py\nprint('<x>')\n```\n\nafter")
-    assert html == "<p>before</p><pre><code>print(&#x27;&lt;x&gt;&#x27;)</code></pre><p>after</p>"
 
 
 # ---------------------------------------------------------------- content input

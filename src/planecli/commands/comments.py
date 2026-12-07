@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import html
-import re
 from typing import Annotated, Literal
 
 import cyclopts
@@ -15,6 +13,7 @@ from planecli.api.async_sdk import run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.exceptions import PlaneCLIError
 from planecli.formatters import output, output_single
+from planecli.utils.markdown_html import editor_html
 from planecli.utils.resolve import (
     resolve_work_item_across_projects_async,
     resolve_work_item_async,
@@ -43,97 +42,6 @@ def comment_columns(fmt: BodyFormat = "markdown") -> list[tuple[str, str]]:
             for key, label in COMMENT_COLUMNS
         ]
     return COMMENT_COLUMNS
-
-
-_URL_RE = re.compile(r"(?<![\"'>=])(https?://[A-Za-z0-9\-._~:/?#\[\]@!$&()*+,;=%]+)")
-# Trailing punctuation that belongs to the sentence, not the URL.
-_URL_TRAIL = ".,;:!?)]}。，；：！？）】、"
-
-
-# A whole link or code element, or any other tag: no new link goes in there.
-_LINK_OR_TAG = re.compile(
-    r"(<a\b[^>]*>.*?</a>|<code\b[^>]*>.*?</code>"
-    r"|<[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>)",
-    re.DOTALL | re.IGNORECASE,
-)
-
-
-def _linkify(text: str) -> str:
-    """Turn bare http(s) URLs into anchors.
-
-    The API stores comment HTML verbatim and does not auto-link URLs — only
-    the web editor does — so links posted via the CLI would render as plain
-    text. URLs already inside a link or code element, or a tag, are left alone.
-    """
-
-    def _sub(m: re.Match[str]) -> str:
-        url = m.group(1).rstrip(_URL_TRAIL)
-        trail = m.group(1)[len(url) :]
-        return f'<a href="{url}">{url}</a>{trail}'
-
-    parts = _LINK_OR_TAG.split(text)
-    # With one capturing group, the even parts are the text between matches.
-    parts[::2] = (_URL_RE.sub(_sub, part) for part in parts[::2])
-    return "".join(parts)
-
-
-def _inline_code(text: str) -> str:
-    """Convert `inline code` to a code tag with HTML-escaped content."""
-    return re.sub(
-        r"`([^`\n]+)`",
-        lambda m: f"<code>{html.escape(m.group(1))}</code>",
-        text,
-    )
-
-
-def _extract_code_blocks(text: str) -> tuple[str, list[str]]:
-    """Pull fenced code blocks out of the text, replacing each with a token.
-
-    Returns the text with \x00N\x00 placeholders and the list of HTML
-    fragments (pre-wrapped escaped code) to restore at the end. Extracting
-    first keeps their content out of linkify and the newline-to-br pass.
-    """
-    blocks: list[str] = []
-
-    def _hold(match: re.Match[str]) -> str:
-        code = html.escape(match.group(1).strip("\n"))
-        blocks.append(f"<pre><code>{code}</code></pre>")
-        return f"\x00{len(blocks) - 1}\x00"
-
-    text = re.sub(
-        r"```[ \t]*\w*[ \t]*\n(.*?)```",
-        _hold,
-        text,
-        flags=re.DOTALL,
-    )
-    return text, blocks
-
-
-def _body_to_html(body: str) -> str:
-    """Convert plain comment text to HTML paragraphs.
-
-    Blank lines separate paragraphs; a single newline becomes a br tag —
-    the editor collapses whitespace inside a paragraph, so unconverted
-    newlines would render as one long line. Backticks become code tags and
-    fenced blocks become pre-wrapped code (the editor stores HTML, it does
-    not parse markdown).
-    """
-    text, blocks = _extract_code_blocks(body.strip())
-    parts: list[str] = []
-    for p in re.split(r"\n\s*\n", text):
-        p = p.strip()
-        if not p:
-            continue
-        converted = _linkify(_inline_code(p)).replace(chr(10), "<br/>")
-        if re.fullmatch(r"(?:\x00\d+\x00[ \t]*)+", p):
-            # A paragraph that is only a code block keeps its pre wrapper.
-            parts.append(converted)
-        else:
-            parts.append(f"<p>{converted}</p>")
-    result = "".join(parts)
-    for i, fragment in enumerate(blocks):
-        result = result.replace(f"\x00{i}\x00", fragment)
-    return result
 
 
 def _enrich_comment(data: dict, members_map: dict[str, str] | None = None) -> dict:
@@ -259,7 +167,8 @@ async def create(
     issue
         Work item identifier (ABC-123) or UUID.
     body
-        Comment text (plain text, converted to HTML).
+        Comment text in Markdown, converted to HTML. Text that opens with a block
+        HTML tag is stored as given.
     project
         Project name/ID (required for name-based lookup).
     """
@@ -282,7 +191,7 @@ async def create(
 
         item_id = item["id"]
 
-        comment_data = CreateWorkItemComment(comment_html=_body_to_html(body))
+        comment_data = CreateWorkItemComment(comment_html=editor_html(body, link_urls=True))
         comment = await run_sdk_once(
             client.work_items.comments.create,
             workspace,
@@ -323,7 +232,8 @@ async def update(
     issue
         Work item identifier (ABC-123) or UUID.
     body
-        New comment text (plain text, converted to HTML).
+        New comment text in Markdown, converted to HTML. Text that opens with a block
+        HTML tag is stored as given.
     project
         Project name/ID (required for name-based lookup).
     """
@@ -346,7 +256,7 @@ async def update(
 
         item_id = item["id"]
 
-        update_data = UpdateWorkItemComment(comment_html=_body_to_html(body))
+        update_data = UpdateWorkItemComment(comment_html=editor_html(body, link_urls=True))
         comment = await run_sdk(
             client.work_items.comments.update,
             workspace,
