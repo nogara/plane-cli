@@ -191,7 +191,7 @@ async def create(
 
         item_id = item["id"]
 
-        comment_data = CreateWorkItemComment(comment_html=editor_html(body, link_urls=True))
+        comment_data = CreateWorkItemComment(comment_html=editor_html(body))
         comment = await run_sdk_once(
             client.work_items.comments.create,
             workspace,
@@ -256,7 +256,7 @@ async def update(
 
         item_id = item["id"]
 
-        update_data = UpdateWorkItemComment(comment_html=editor_html(body, link_urls=True))
+        update_data = UpdateWorkItemComment(comment_html=editor_html(body))
         comment = await run_sdk(
             client.work_items.comments.update,
             workspace,

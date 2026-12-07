@@ -27,8 +27,12 @@ request per identifier, or a paginated work item list per cited project.
 
 - Only Markdown content is linked, by default; `--no-autolink` turns it off and `--html`
   content is passed through untouched.
+- Bare `http(s)` URLs are linked too, in documents as in work item descriptions and
+  comments. In documents `--no-autolink` turns off both kinds of link, so one flag gives a
+  conversion that adds no link. Descriptions and comments have no such flag.
 - Linking happens on the markdown-it tokens (`utils/markdown_html.py`). Code spans and
-  blocks, links, images, URLs and raw HTML are never rewritten.
+  blocks, links, images and raw HTML are never rewritten, and no identifier inside a URL
+  is linked on its own.
 - Identifiers match in upper case only, so `UTF-8` and `ISO-9001` stay text unless a
   project has that prefix.
 - The project list is requested only when the content has a candidate. The token
