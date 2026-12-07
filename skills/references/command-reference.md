@@ -121,7 +121,7 @@ planecli wi create TITLE [OPTIONS]
 | `--module` | Module name or UUID |
 | `--parent` | Parent work item identifier (ABC-123) for sub-issues |
 | `--estimate` / `-e` | Story point estimate |
-| `--description` / `-d` | Description in Markdown, converted to HTML; a value opening with a block HTML tag is stored as given |
+| `--description` / `-d` | Description in Markdown, converted to HTML, bare `http(s)` URLs linked; a value opening with a block HTML tag is stored as given |
 | `--json` | JSON output |
 
 ### wi update
@@ -294,14 +294,16 @@ Command group: `planecli doc` (aliases: `document`, `documents`, `docs`)
 planecli doc ls -p PROJECT
 planecli doc show DOC -p PROJECT [--format markdown|html]
 planecli doc export DOC -p PROJECT -o FILE [--format markdown|html] [--force]
-planecli doc create --title TITLE [--content MARKDOWN | --file/-f PATH] [--html] -p PROJECT
-planecli doc update DOC [--title TITLE] [--content MARKDOWN | --file/-f PATH] [--html] -p PROJECT
+planecli doc create --title TITLE [--content MARKDOWN | --file/-f PATH] [--html] [--no-autolink] -p PROJECT
+planecli doc update DOC [--title TITLE] [--content MARKDOWN | --file/-f PATH] [--html] [--no-autolink] -p PROJECT
 planecli doc delete DOC -p PROJECT
 ```
 
 For `show`, `export` and `update`, DOC is a document UUID or title (exact, case-insensitive; then a part of the title that fits one page; then fuzzy; two pages with
 the same title fail and ask for the UUID). Content is Markdown, converted to HTML
 (headings, lists, tables, code blocks); `--html` sends it as editor HTML unchanged.
+Bare `http(s)` URLs and work item identifiers (`ABC-123`) of the workspace's projects
+are linked; `--no-autolink` turns off both.
 `--file -` reads stdin. `update` replaces the whole content.
 
 `show --json` carries both `description_html` and `description_markdown`.

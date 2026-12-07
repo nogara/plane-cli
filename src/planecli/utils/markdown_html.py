@@ -137,12 +137,13 @@ def markdown_to_html(
     *,
     projects: Collection[str] = (),
     browse_url: str = "",
-    link_urls: bool = False,
+    link_urls: bool = True,
 ) -> str:
     """CommonMark with tables and strikethrough to compact HTML; empty text: one empty paragraph.
 
     An identifier whose prefix is in ``projects`` becomes a link to
-    ``browse_url`` followed by the identifier. ``link_urls`` links bare URLs.
+    ``browse_url`` followed by the identifier. Bare http(s) URLs are linked unless
+    ``link_urls`` is false.
     """
     if not text.strip():
         return "<p></p>"
@@ -169,9 +170,9 @@ def markdown_to_html(
     return "".join(p if p.startswith("<pre") else _BETWEEN_TAGS.sub("><", p) for p in parts)
 
 
-def editor_html(text: str, *, link_urls: bool = False) -> str:
+def editor_html(text: str) -> str:
     """The editor HTML for text a user typed: block HTML as given, else from Markdown."""
     stripped = text.strip()
     if _BLOCK_HTML.match(stripped):
         return stripped
-    return markdown_to_html(text, link_urls=link_urls)
+    return markdown_to_html(text)

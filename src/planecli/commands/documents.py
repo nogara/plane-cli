@@ -74,7 +74,7 @@ def _read_body(content: str | None, file: str | None) -> str | None:
 
 
 async def _to_html(backend, text: str | None, html: bool, autolink: bool) -> str | None:
-    """The body as editor HTML; Markdown gets work item identifiers linked."""
+    """The body as editor HTML; Markdown gets bare URLs and work item identifiers linked."""
     from planecli.utils.markdown_html import markdown_to_html, work_item_prefixes
 
     if text is None:
@@ -83,7 +83,7 @@ async def _to_html(backend, text: str | None, html: bool, autolink: bool) -> str
         return text.strip() or "<p></p>"
     # The project list is requested only when the text has something to link.
     if not autolink or not work_item_prefixes(text):
-        return markdown_to_html(text)
+        return markdown_to_html(text, link_urls=autolink)
     return markdown_to_html(
         text,
         projects=await backend.project_identifiers(),
@@ -215,8 +215,9 @@ async def create(
     html
         The content is the editor HTML itself, not Markdown.
     autolink
-        Link work item identifiers (ABC-123) of the workspace's projects in
-        Markdown content. Code, links and URLs are left alone.
+        Link bare http(s) URLs and work item identifiers (ABC-123) of the
+        workspace's projects in Markdown content. Code and existing links are
+        left alone.
     project
         Project to create the document in. Without it the token mode creates
         a workspace page.
@@ -256,8 +257,9 @@ async def update(
     html
         The content is the editor HTML itself, not Markdown.
     autolink
-        Link work item identifiers (ABC-123) of the workspace's projects in
-        Markdown content. Code, links and URLs are left alone.
+        Link bare http(s) URLs and work item identifiers (ABC-123) of the
+        workspace's projects in Markdown content. Code and existing links are
+        left alone.
     project
         Project name/ID (required for project-level pages).
     """

@@ -763,8 +763,9 @@ async def create(
     estimate
         Story point estimate.
     description
-        Work item description in Markdown, converted to HTML. A value that opens
-        with a block HTML tag (p, h2, ul, table, ...) is stored as given.
+        Work item description in Markdown, converted to HTML; bare http(s) URLs
+        are linked. A value that opens with a block HTML tag (p, h2, ul, table,
+        ...) is stored as given.
     image
         Image file path to embed in the description (repeatable). The image is
         uploaded as an attachment and an img tag is appended to the description.
@@ -957,9 +958,9 @@ async def update(
     estimate
         Story point estimate.
     description
-        New description (replaces the old one), in Markdown, converted to HTML. A
-        value that opens with a block HTML tag (p, h2, ul, table, ...) is stored
-        as given.
+        New description (replaces the old one), in Markdown, converted to HTML;
+        bare http(s) URLs are linked. A value that opens with a block HTML tag
+        (p, h2, ul, table, ...) is stored as given.
     image
         Image file path to embed in the description (repeatable). Uploaded as
         an attachment and appended to the existing description, or to the new

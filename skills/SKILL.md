@@ -139,7 +139,7 @@ planecli relation ls ABC-123 --json
 
 ## Gotchas
 
-- **Work-item descriptions are Markdown.** `wi create` / `wi update -d` convert it to HTML. A value
+- **Work-item descriptions are Markdown.** `wi create` / `wi update -d` convert it to HTML and link bare URLs. A value
   that opens with a block HTML tag (`<p>`, `<h2>`, `<ul>`, ...) is stored as given. Pass a long body
   as `-d "$(cat body.md)"`. Work items only: `intake create -d` HTML-escapes its input.
 - **Confirm a create against the server before retrying it.** `wi create` prints the created item
