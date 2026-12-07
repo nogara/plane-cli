@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import unicodedata
 from typing import Annotated
 
 import cyclopts
 from cyclopts import Parameter
-from plane.errors import PlaneError
+from plane.errors import HttpError, PlaneError
+from rich.markup import escape
 
-from planecli.api.async_sdk import paginate_all_async, run_sdk
+from planecli.api.async_sdk import paginate_all_async, run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.formatters import output, output_single
 from planecli.utils.resolve import resolve_project_async
@@ -37,8 +39,14 @@ _NETWORK_TO_STATE = {
 
 
 def _default_identifier(name: str) -> str:
-    """Derive a default project identifier from the project name."""
-    return "".join(c for c in name if c.isalnum())[:5].upper()
+    """Derive a default identifier: the first 5 ASCII letters of the name, uppercased.
+
+    Accents are stripped (NFKD). Digits and other non-ASCII letters are left out:
+    work item IDs built from them would not match ``ISSUE_ID_PATTERN``. The result
+    is empty if the name has no usable letters.
+    """
+    normalized = unicodedata.normalize("NFKD", name)
+    return "".join(c for c in normalized if c.isascii() and c.isalpha())[:5].upper()
 
 
 def _enrich_project(data: dict) -> dict:
@@ -152,22 +160,40 @@ async def create(
     name
         Project name.
     identifier
-        Short project identifier (e.g. FE, BE). Auto-generated if not specified.
+        Short project identifier (e.g. FE, BE). Defaults to the first 5 ASCII
+        letters of the name, accents stripped.
     description
         Project description.
     """
     from plane.models.projects import CreateProject
 
+    from planecli.exceptions import ValidationError
+
+    resolved_identifier = identifier.upper() if identifier else _default_identifier(name)
+    if not resolved_identifier:
+        raise ValidationError(
+            f"Cannot derive an identifier from project name '{name}'.",
+            hint="Pass one with -i/--identifier.",
+        )
+
     try:
         client = get_client()
         workspace = get_workspace()
 
-        resolved_identifier = (identifier or _default_identifier(name)).upper()
         create_data = CreateProject(name=name, identifier=resolved_identifier)
         if description:
             create_data.description = description
 
-        project = await run_sdk(client.projects.create, workspace, create_data)
+        try:
+            project = await run_sdk_once(client.projects.create, workspace, create_data)
+        except HttpError as e:
+            if e.status_code != 409:
+                raise
+            raise ValidationError(
+                f"Could not create project '{name}': the name or the identifier "
+                f"'{resolved_identifier}' is already taken.",
+                hint="Pass another identifier with -i/--identifier, or change the name.",
+            ) from e
         data = project.model_dump()
 
         from planecli.cache import invalidate_resource
@@ -252,4 +278,4 @@ async def delete(project: str) -> None:
     except PlaneError as e:
         raise handle_api_error(e)
 
-    console.print(f"[green]Project '{project_name}' deleted.[/]")
+    console.print(f"[green]Project '{escape(str(project_name))}' deleted.[/]")

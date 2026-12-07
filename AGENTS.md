@@ -40,7 +40,7 @@ Request flow: **command → resolve → async SDK wrapper → (cache | Plane SDK
 
 ## Conventions
 
-- **Never call the sync Plane SDK directly from a command.** Wrap single calls in `run_sdk(fn, *args)` and paginated lists in `paginate_all_async(list_fn, ...)`. For concurrent batches use `create_client()` (a fresh client per thread — don't share the singleton's `requests.Session`). See [ADR-0001](docs/adr/0001-async-wrapper-over-sync-sdk.md).
+- **Never call the sync Plane SDK directly from a command.** Wrap single calls in `run_sdk(fn, *args)` (POSTs in `run_sdk_once`, which never retries, so a create is not duplicated) and paginated lists in `paginate_all_async(list_fn, ...)`. For concurrent batches use `create_client()` (a fresh client per thread — don't share the singleton's `requests.Session`). See [ADR-0001](docs/adr/0001-async-wrapper-over-sync-sdk.md).
 - **Reads go through the cache layer.** Resolvers and list commands call `cached_list_<x>(...)`, which returns **plain dicts** (not Pydantic models). After any create/update/delete, call `await invalidate_resource("<resource>", workspace, project_id)`. See [ADR-0004](docs/adr/0004-disk-cache-ttls-and-keys.md).
 - **Error handling.** Wrap SDK calls in `try/except PlaneError` and `raise handle_api_error(e)`. Raise `ValidationError`/`ResourceNotFoundError` for user-facing problems. Exit codes: Auth=2, NotFound=3, API=4, Validation=5.
 - **`--json` flag.** Every read/mutate command takes `json: bool = False` and passes `as_json=json` to the formatter. Table output stays on **stderr** so `--json 2>/dev/null` yields clean JSON. See [ADR-0005](docs/adr/0005-dual-output-contract.md).

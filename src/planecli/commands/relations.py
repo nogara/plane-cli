@@ -10,7 +10,7 @@ from cyclopts import Parameter
 from loguru import logger
 from plane.errors import HttpError, PlaneError
 
-from planecli.api.async_sdk import create_client, run_sdk
+from planecli.api.async_sdk import create_client, run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.exceptions import APIError, ValidationError
 from planecli.formatters import output
@@ -216,7 +216,7 @@ async def add(
         related = await _resolve_targets(targets, project, client, workspace, project_id)
         if any(r["id"] == item["id"] for r in related):
             raise ValidationError("A work item cannot be related to itself.")
-        await run_sdk(
+        await run_sdk_once(
             client.work_items.relations._post,
             _relations_endpoint(workspace, project_id, item["id"]),
             {"relation_type": rel_type, "issues": [r["id"] for r in related]},

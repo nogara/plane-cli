@@ -160,7 +160,7 @@ async def test_intake_ls_api_error_becomes_planecli_error(
 
 @patch("planecli.cache.invalidate_resource", new_callable=AsyncMock)
 @patch("planecli.commands.intake.output_single")
-@patch("planecli.commands.intake.run_sdk", new_callable=AsyncMock)
+@patch("planecli.commands.intake.run_sdk_once", new_callable=AsyncMock)
 @patch("planecli.commands.intake.resolve_project_async", new_callable=AsyncMock)
 @patch("planecli.commands.intake.get_workspace", return_value="ws")
 @patch("planecli.commands.intake.get_client")
@@ -192,7 +192,7 @@ async def test_intake_create_builds_sdk_payload_and_invalidates(
 
 @patch("planecli.cache.invalidate_resource", new_callable=AsyncMock)
 @patch("planecli.commands.intake.output_single")
-@patch("planecli.commands.intake.run_sdk", new_callable=AsyncMock)
+@patch("planecli.commands.intake.run_sdk_once", new_callable=AsyncMock)
 @patch("planecli.commands.intake.resolve_project_async", new_callable=AsyncMock)
 @patch("planecli.commands.intake.get_workspace", return_value="ws")
 @patch("planecli.commands.intake.get_client")

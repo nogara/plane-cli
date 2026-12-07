@@ -31,6 +31,7 @@ The three escape hatches:
 1. **Work items — raw `_get()`.** Resolvers call `client.work_items._get(path)`, the SDK's low-level HTTP accessor, which returns a **plain dict** and skips `WorkItemDetail` validation. This is used for UUID lookups, `ABC-123` identifier lookups, and cross-project lookups in `utils/resolve.py`. Each site carries a `NOTE:` explaining that the API returns `assignees`/`labels` as UUID strings.
 2. **Documents (Pages) — direct HTTP.** `api/pages.py` (`TokenPages`) calls the Plane HTTP API directly with `requests` and an `X-Api-Key` header, in a worker thread. Where the public API does not serve Pages at all, a browser session takes over — see [ADR-0010](0010-pages-through-a-browser-session.md).
 3. **Estimate points — derive from work items.** `cached_list_estimate_points` fetches work items with `expand=estimate_point` (again via raw `_get()`, since expansion turns `estimate_point` from a string into a dict and breaks SDK validation) and collects the unique `{id, value}` pairs. `resolve_estimate_point_async` then maps a requested value to its UUID.
+4. **Work item search — raw `_get()`.** The SDK's `search` sends only `q`; the server reads `search` (and `limit`, default 10), so `wi search` builds the query itself.
 
 ## Consequences
 

@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import mimetypes
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated
 
 import cyclopts
 from cyclopts import Parameter
 from plane.errors import PlaneError
+from rich.markup import escape
 
-from planecli.api.async_sdk import run_sdk
+from planecli.api.async_sdk import run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.exceptions import APIError, ValidationError
 from planecli.formatters import output, output_single
@@ -49,14 +51,42 @@ def _enrich_attachment(data: dict) -> dict:
     return data
 
 
-_EXTRA_MIME = {".md": "text/markdown", ".markdown": "text/markdown", ".log": "text/plain"}
+# Checked before the platform MIME table: some Plane servers reject text/markdown
+# with 400 "Invalid file type.", and not every platform knows these extensions.
+_TEXT_EXTENSIONS = (".md", ".markdown", ".log")
 
 
 def _guess_mime(filename: str) -> str:
     """Guess a MIME type, defaulting to application/octet-stream."""
+    if filename.lower().endswith(_TEXT_EXTENSIONS):
+        return "text/plain"
     mime, _ = mimetypes.guess_type(filename)
-    # The platform MIME database is not the same everywhere (macOS lacks .md).
-    return mime or _EXTRA_MIME.get(Path(filename).suffix.lower(), "application/octet-stream")
+    return mime or "application/octet-stream"
+
+
+def require_file(path: str) -> str:
+    """Expand ``~`` and return the path, or raise ValidationError if it is not a file.
+
+    Commands run this before any API call, so bad input writes nothing to Plane.
+    """
+    expanded = os.path.expanduser(path)
+    if not os.path.isfile(expanded):
+        raise ValidationError(f"File not found: {expanded}")
+    return expanded
+
+
+@contextmanager
+def _request_errors(action: str):
+    """Report a timeout or refused connection as APIError, not a traceback.
+
+    Only the error's type is shown: its text can hold a presigned storage URL.
+    """
+    import requests
+
+    try:
+        yield
+    except requests.RequestException as e:
+        raise APIError(f"{action} request failed: {type(e).__name__}.") from e
 
 
 async def _resolve_item(issue: str, project: str | None):
@@ -129,68 +159,67 @@ async def upload_embed_image(
     from planecli.api.client import get_config
 
     cfg = get_config()
-    path = os.path.expanduser(path)
-    if not os.path.isfile(path):
-        raise ValidationError(f"File not found: {path}")
+    path = require_file(path)
     name = os.path.basename(path)
     size = os.path.getsize(path)
     mime = _guess_mime(name)
 
-    v2_url = f"{cfg.base_url}/api/assets/v2/workspaces/{workspace}/projects/{project_id}/"
-    # NOTE: raw requests + X-Api-Key, same pattern as documents.py — the SDK
-    # only covers /api/v1/ endpoints (see ADR-0003).
-    resp = await run_sdk(
-        _app_post_json,
-        v2_url,
-        cfg.api_key,
-        {
-            "name": name,
-            "type": mime,
-            "size": size,
-            "entity_type": "ISSUE_DESCRIPTION",
-            "entity_identifier": item_id,
-        },
-    )
-    if resp.status_code in (401, 403, 404):
-        att = await upload_attachment(
-            client, workspace, project_id, item_id, path, force=force
+    with _request_errors("Upload"):
+        v2_url = f"{cfg.base_url}/api/assets/v2/workspaces/{workspace}/projects/{project_id}/"
+        # NOTE: raw requests + X-Api-Key, same pattern as documents.py — the SDK
+        # only covers /api/v1/ endpoints (see ADR-0003).
+        resp = await run_sdk_once(
+            _app_post_json,
+            v2_url,
+            cfg.api_key,
+            {
+                "name": name,
+                "type": mime,
+                "size": size,
+                "entity_type": "ISSUE_DESCRIPTION",
+                "entity_identifier": item_id,
+            },
         )
-        return att["id"]
-    if resp.status_code != 200:
-        raise APIError(f"Asset upload failed: HTTP {resp.status_code}")
+        if resp.status_code in (401, 403, 404):
+            att = await upload_attachment(
+                client, workspace, project_id, item_id, path, force=force
+            )
+            return att["id"]
+        if resp.status_code != 200:
+            raise APIError(f"Asset upload failed: HTTP {resp.status_code}")
 
-    created = resp.json()
-    upload = created["upload_data"]
-    import requests
+        created = resp.json()
+        upload = created["upload_data"]
+        import requests
 
-    with open(path, "rb") as fh:
-        up = await run_sdk(
-            requests.post,
-            upload["url"],
-            data=upload["fields"],
-            files={"file": (name, fh, mime)},
+        with open(path, "rb") as fh:
+            up = await run_sdk_once(
+                requests.post,
+                upload["url"],
+                data=upload["fields"],
+                files={"file": (name, fh, mime)},
+            )
+        if up.status_code not in (200, 201, 204):
+            raise APIError(f"File upload failed: HTTP {up.status_code}")
+
+        asset_id = created["asset_id"]
+        mark = await run_sdk(
+            _app_patch_json, f"{v2_url}{asset_id}/", cfg.api_key, {"is_uploaded": True}
         )
-    if up.status_code not in (200, 201, 204):
-        raise APIError(f"File upload failed: HTTP {up.status_code}")
+        if mark.status_code not in (200, 204):
+            raise APIError(f"Asset confirm failed: HTTP {mark.status_code}")
 
-    asset_id = created["asset_id"]
-    mark = await run_sdk(
-        _app_patch_json, f"{v2_url}{asset_id}/", cfg.api_key, {"is_uploaded": True}
-    )
-    if mark.status_code not in (200, 204):
-        raise APIError(f"Asset confirm failed: HTTP {mark.status_code}")
-
-    # Read back through the v1 generic-asset endpoint (workspace-scoped, works
-    # for any entity type) — a 2xx on the PATCH is not proof of the write
-    # (see ADR-0007).
-    check = await run_sdk(
-        _app_get,
-        f"{cfg.base_url}/api/v1/workspaces/{workspace}/assets/{asset_id}/",
-        cfg.api_key,
-    )
-    if check.status_code != 200:
-        raise APIError("Image asset was not confirmed by the server after upload.")
-    return asset_id
+        # Read back through the v1 generic-asset endpoint (workspace-scoped, works
+        # for any entity type) — a 2xx on the PATCH is not proof of the write
+        # (see ADR-0007).
+        check = await run_sdk(
+            _app_get,
+            f"{cfg.base_url}/api/v1/workspaces/{workspace}/assets/{asset_id}/",
+            cfg.api_key,
+        )
+        if check.status_code != 200:
+            raise APIError("Image asset was not confirmed by the server after upload.")
+        return asset_id
 
 
 def _confirm_duplicate(name: str, existing: list[dict]) -> bool:
@@ -223,71 +252,70 @@ async def upload_attachment(
     the duplicate-name prompt), APIError if the server does not confirm the
     upload (see ADR-0007).
     """
-    path = os.path.expanduser(path)
-    if not os.path.isfile(path):
-        raise ValidationError(f"File not found: {path}")
+    path = require_file(path)
     name = os.path.basename(path)
     size = os.path.getsize(path)
     endpoint = f"{workspace}/projects/{project_id}/work-items/{item_id}/attachments"
 
-    # Guard against duplicate uploads: same-named attachments are easy to
-    # create by accident and hard to tell apart in the web UI (deleting the
-    # wrong one breaks embedded images). Confirm before adding another.
-    listed = await run_sdk(client.work_items.attachments._get, endpoint)
-    items = listed if isinstance(listed, list) else listed.get("results", [])
-    existing = [
-        a
-        for a in items
-        if not a.get("is_deleted") and (a.get("attributes") or {}).get("name") == name
-    ]
-    if existing and not force and not _confirm_duplicate(name, existing):
-        raise ValidationError(
-            f"Upload cancelled: '{name}' is already attached "
-            f"({len(existing)}x). Re-run with --force to upload anyway."
+    with _request_errors("Upload"):
+        # Guard against duplicate uploads: same-named attachments are easy to
+        # create by accident and hard to tell apart in the web UI (deleting the
+        # wrong one breaks embedded images). Confirm before adding another.
+        listed = await run_sdk(client.work_items.attachments._get, endpoint)
+        items = listed if isinstance(listed, list) else listed.get("results", [])
+        existing = [
+            a
+            for a in items
+            if not a.get("is_deleted") and (a.get("attributes") or {}).get("name") == name
+        ]
+        if existing and not force and not _confirm_duplicate(name, existing):
+            raise ValidationError(
+                f"Upload cancelled: '{name}' is already attached "
+                f"({len(existing)}x). Re-run with --force to upload anyway."
+            )
+
+        mime = _guess_mime(name)
+
+        # Three-step upload, mirroring what the Plane web app does:
+        # NOTE: the SDK's typed attachment methods drop `upload_data` (the
+        # presigned form), so the raw resource methods are used throughout —
+        # same escape hatch as the resolvers (see ADR-0003).
+        # 1. Register the attachment -> get a presigned upload target.
+        created = await run_sdk_once(
+            client.work_items.attachments._post,
+            endpoint,
+            {"name": name, "type": mime, "size": size},
         )
+        asset_id = created["asset_id"]
+        upload = created["upload_data"]
 
-    mime = _guess_mime(name)
+        # 2. Push the bytes to the presigned URL. The signature lives in the
+        # form fields — no X-Api-Key header here.
+        import requests
 
-    # Three-step upload, mirroring what the Plane web app does:
-    # NOTE: the SDK's typed attachment methods drop `upload_data` (the
-    # presigned form), so the raw resource methods are used throughout —
-    # same escape hatch as the resolvers (see ADR-0003).
-    # 1. Register the attachment -> get a presigned upload target.
-    created = await run_sdk(
-        client.work_items.attachments._post,
-        endpoint,
-        {"name": name, "type": mime, "size": size},
-    )
-    asset_id = created["asset_id"]
-    upload = created["upload_data"]
+        with open(path, "rb") as fh:
+            resp = await run_sdk_once(
+                requests.post,
+                upload["url"],
+                data=upload["fields"],
+                files={"file": (name, fh, mime)},
+            )
+        if resp.status_code not in (200, 201, 204):
+            raise APIError(f"File upload failed: HTTP {resp.status_code}")
 
-    # 2. Push the bytes to the presigned URL. The signature lives in the
-    # form fields — no X-Api-Key header here.
-    import requests
-
-    with open(path, "rb") as fh:
-        resp = await run_sdk(
-            requests.post,
-            upload["url"],
-            data=upload["fields"],
-            files={"file": (name, fh, mime)},
+        # 3. Mark the attachment uploaded, then read it back — a 2xx on the
+        # PATCH is not proof the write landed (see ADR-0007).
+        await run_sdk(
+            client.work_items.attachments._patch,
+            f"{endpoint}/{asset_id}",
+            {"is_uploaded": True},
         )
-    if resp.status_code not in (200, 201, 204):
-        raise APIError(f"File upload failed: HTTP {resp.status_code}")
-
-    # 3. Mark the attachment uploaded, then read it back — a 2xx on the
-    # PATCH is not proof the write landed (see ADR-0007).
-    await run_sdk(
-        client.work_items.attachments._patch,
-        f"{endpoint}/{asset_id}",
-        {"is_uploaded": True},
-    )
-    listed = await run_sdk(client.work_items.attachments._get, endpoint)
-    items = listed if isinstance(listed, list) else listed.get("results", [])
-    mine = next((a for a in items if a.get("id") == asset_id), None)
-    if not mine or not mine.get("is_uploaded"):
-        raise APIError("Attachment was not confirmed by the server after upload.")
-    return mine
+        listed = await run_sdk(client.work_items.attachments._get, endpoint)
+        items = listed if isinstance(listed, list) else listed.get("results", [])
+        mine = next((a for a in items if a.get("id") == asset_id), None)
+        if not mine or not mine.get("is_uploaded"):
+            raise APIError("Attachment was not confirmed by the server after upload.")
+        return mine
 
 
 @attachment_app.command(alias=["upload", "new"])
@@ -315,8 +343,7 @@ async def attach(
     from planecli.formatters import console
 
     # Fail on a bad path before touching the config or the network.
-    if not os.path.isfile(file):
-        raise ValidationError(f"File not found: {file}")
+    file = require_file(file)
     try:
         item, project_id = await _resolve_item(issue, project)
         client = get_client()
@@ -332,7 +359,8 @@ async def attach(
         output_single(data, [], as_json=True)
     else:
         console.print(
-            f"[green]Attached {data['name']} ({data['size']} bytes) to {issue}.[/]"
+            f"[green]Attached {escape(str(data['name']))} ({escape(str(data['size']))} bytes) to "
+            f"{escape(str(issue))}.[/]"
         )
 
 
@@ -562,9 +590,10 @@ async def get(
     base = f"{cfg.base_url}/api/v1/workspaces/{endpoint}"
     saved = []
     for att, path in zip(selected, paths):
-        written = await run_sdk(
-            _download_attachment, f"{base}/{att['id']}/", cfg.api_key, path
-        )
+        with _request_errors("Download"):
+            written = await run_sdk(
+                _download_attachment, f"{base}/{att['id']}/", cfg.api_key, path
+            )
         saved.append(
             {
                 "id": att["id"],

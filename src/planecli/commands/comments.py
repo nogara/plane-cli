@@ -9,8 +9,9 @@ from typing import Annotated, Literal
 import cyclopts
 from cyclopts import Parameter
 from plane.errors import PlaneError
+from rich.markup import escape
 
-from planecli.api.async_sdk import run_sdk
+from planecli.api.async_sdk import run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.exceptions import PlaneCLIError
 from planecli.formatters import output, output_single
@@ -49,12 +50,20 @@ _URL_RE = re.compile(r"(?<![\"'>=])(https?://[A-Za-z0-9\-._~:/?#\[\]@!$&()*+,;=%
 _URL_TRAIL = ".,;:!?)]}。，；：！？）】、"
 
 
+# A whole link or code element, or any other tag: no new link goes in there.
+_LINK_OR_TAG = re.compile(
+    r"(<a\b[^>]*>.*?</a>|<code\b[^>]*>.*?</code>"
+    r"|<[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>)",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
 def _linkify(text: str) -> str:
     """Turn bare http(s) URLs into anchors.
 
     The API stores comment HTML verbatim and does not auto-link URLs — only
     the web editor does — so links posted via the CLI would render as plain
-    text. URLs already inside an href attribute are left alone.
+    text. URLs already inside a link or code element, or a tag, are left alone.
     """
 
     def _sub(m: re.Match[str]) -> str:
@@ -62,7 +71,10 @@ def _linkify(text: str) -> str:
         trail = m.group(1)[len(url) :]
         return f'<a href="{url}">{url}</a>{trail}'
 
-    return _URL_RE.sub(_sub, text)
+    parts = _LINK_OR_TAG.split(text)
+    # With one capturing group, the even parts are the text between matches.
+    parts[::2] = (_URL_RE.sub(_sub, part) for part in parts[::2])
+    return "".join(parts)
 
 
 def _inline_code(text: str) -> str:
@@ -138,16 +150,15 @@ def _enrich_comment(data: dict, members_map: dict[str, str] | None = None) -> di
         resolved = members_map.get(actor) if members_map else None
         data["actor_name"] = resolved or (str(actor) if actor else "")
 
-    # body_text (tags stripped) is kept for existing --json consumers;
-    # body_markdown keeps paragraphs, lists, links and images readable.
+    # The text travels twice, as stored (comment_html) and readable
+    # (body_markdown); plainer copies of it are dropped (ADR-0005).
+    data.pop("comment_stripped", None)
     body_html = data.get("comment_html") or ""
     if body_html:
         from planecli.utils.html_markdown import html_to_markdown
 
-        data["body_text"] = re.sub(r"<[^>]+>", "", body_html).strip()
         data["body_markdown"] = html_to_markdown(body_html)
     else:
-        data["body_text"] = ""
         data["body_markdown"] = ""
 
     return data
@@ -272,7 +283,7 @@ async def create(
         item_id = item["id"]
 
         comment_data = CreateWorkItemComment(comment_html=_body_to_html(body))
-        comment = await run_sdk(
+        comment = await run_sdk_once(
             client.work_items.comments.create,
             workspace,
             project_id,
@@ -291,7 +302,7 @@ async def create(
     else:
         from planecli.formatters import console
 
-        console.print(f"[green]Comment added to {issue}.[/]")
+        console.print(f"[green]Comment added to {escape(str(issue))}.[/]")
 
 
 @comment_app.command
@@ -356,7 +367,7 @@ async def update(
     else:
         from planecli.formatters import console
 
-        console.print(f"[green]Comment updated on {issue}.[/]")
+        console.print(f"[green]Comment updated on {escape(str(issue))}.[/]")
 
 
 @comment_app.command

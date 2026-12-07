@@ -98,7 +98,7 @@ then omitted from JSON output).
 
 The description is shown as Markdown (task lists as `- [x]`, images as `![alt](src)`).
 `--json` carries the raw `description_html` plus `description_markdown`; each comment
-carries `comment_html` plus `body_markdown`.
+carries `comment_html` plus `body_markdown` (the only two copies of the text).
 
 Links and relations are fetched in parallel with the comments and degrade the same way:
 `links` / `relations` are lists, or `null` when that fetch failed. Each relation row is
@@ -121,7 +121,7 @@ planecli wi create TITLE [OPTIONS]
 | `--module` | Module name or UUID |
 | `--parent` | Parent work item identifier (ABC-123) for sub-issues |
 | `--estimate` / `-e` | Story point estimate |
-| `--description` / `-d` | Description. Stored as raw HTML, not markdown — see the Gotchas in SKILL.md |
+| `--description` / `-d` | Description in Markdown, converted to HTML; a value opening with a block HTML tag is stored as given |
 | `--json` | JSON output |
 
 ### wi update
@@ -140,7 +140,7 @@ planecli wi update ISSUE [OPTIONS]
 | `--labels` | Comma-separated labels to set |
 | `--clear-labels` | Remove all labels |
 | `--name` | New title |
-| `--description` / `-d` | New description. Stored as raw HTML, not markdown |
+| `--description` / `-d` | New description (replaces the old one), Markdown or block HTML as in `wi create` |
 | `--json` | JSON output |
 
 ### wi delete
@@ -162,11 +162,11 @@ planecli wi search QUERY [OPTIONS]
 
 | Parameter | Description |
 |---|---|
-| `QUERY` | Search text (required) |
-| `--project` / `-p` | Project (required) |
-| `--sort` | Sort by: `created` (default), `updated` |
-| `--limit` / `-l` | Max results (default: 50) |
-| `--json` | JSON output |
+| `QUERY` | Search text: title, project identifier or work item number (required) |
+| `--project` / `-p` | Limit to one project |
+| `--sort` | Accepted but not applied: search hits carry no dates |
+| `--limit` / `-l` | Max results (default: 20) |
+| `--json` | JSON output: `id`, `name`, `sequence_id`, `project_id`, `project__identifier` per hit |
 
 ### wi assign
 

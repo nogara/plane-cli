@@ -8,7 +8,7 @@ import cyclopts
 from cyclopts import Parameter
 from plane.errors import PlaneError
 
-from planecli.api.async_sdk import run_sdk
+from planecli.api.async_sdk import run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.exceptions import APIError, ValidationError
 from planecli.formatters import output
@@ -139,7 +139,7 @@ async def add(
             issue, project, client, workspace
         )
         endpoint = _links_endpoint(workspace, project_id, item["id"])
-        created = await run_sdk(client.work_items.links._post, endpoint, payload)
+        created = await run_sdk_once(client.work_items.links._post, endpoint, payload)
     except PlaneError as e:
         raise handle_api_error(e)
 

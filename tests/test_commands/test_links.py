@@ -46,7 +46,7 @@ def _patch_resolve():
 
 @patch("planecli.commands.links.get_workspace", return_value="ws")
 @patch("planecli.commands.links.get_client")
-@patch("planecli.commands.links.run_sdk", new_callable=AsyncMock)
+@patch("planecli.commands.links.run_sdk_once", new_callable=AsyncMock)
 async def test_add_posts_url_and_title(mock_run, _client, _ws, capsys):
     mock_run.return_value = _link("l9", "https://x.io", "X")
     with _patch_resolve():

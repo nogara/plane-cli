@@ -1034,7 +1034,7 @@ class TestWiCreate:
     """Tests for the wi create command."""
 
     @patch("planecli.commands.work_items.output_single")
-    @patch("planecli.commands.work_items.run_sdk", new_callable=AsyncMock)
+    @patch("planecli.commands.work_items.run_sdk_once", new_callable=AsyncMock)
     @patch("planecli.commands.work_items.resolve_estimate_point_async", new_callable=AsyncMock)
     @patch("planecli.commands.work_items.get_workspace", return_value="test-ws")
     @patch("planecli.commands.work_items.get_client")

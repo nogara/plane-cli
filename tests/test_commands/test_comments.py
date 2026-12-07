@@ -84,7 +84,7 @@ def test_enrich_comment_resolves_actor_name_from_members_map():
     members_map = {"user-1": "Alice"}
     result = _enrich_comment({"actor": "user-1", "comment_html": "<p>hello</p>"}, members_map)
     assert result["actor_name"] == "Alice"
-    assert result["body_text"] == "hello"
+    assert result["body_markdown"] == "hello"
 
 
 def test_enrich_comment_falls_back_to_uuid_without_map():
@@ -95,7 +95,7 @@ def test_enrich_comment_falls_back_to_uuid_without_map():
 def test_enrich_comment_falls_back_to_uuid_when_member_missing():
     result = _enrich_comment({"actor": "user-x", "comment_html": ""}, {"user-1": "Alice"})
     assert result["actor_name"] == "user-x"
-    assert result["body_text"] == ""
+    assert result["body_markdown"] == ""
 
 
 @patch("planecli.cache.cached_list_members", new_callable=AsyncMock)
@@ -127,7 +127,7 @@ async def test_fetch_issue_comments_sorts_and_resolves(mock_comments, mock_membe
 
     assert [c["id"] for c in result] == ["c1", "c2"]  # chronological
     assert result[0]["actor_name"] == "Alice"
-    assert result[0]["body_text"] == "earlier"
+    assert result[0]["body_markdown"] == "earlier"
     assert result[1]["actor_name"] == "Bob"
 
 
@@ -267,7 +267,7 @@ async def test_comment_ls_hard_fails_on_plane_error(
 
 
 @patch("planecli.cache.invalidate_resource", new_callable=AsyncMock)
-@patch("planecli.commands.comments.run_sdk", new_callable=AsyncMock)
+@patch("planecli.commands.comments.run_sdk_once", new_callable=AsyncMock)
 @patch(
     "planecli.commands.comments.resolve_work_item_across_projects_async",
     new_callable=AsyncMock,
@@ -335,7 +335,6 @@ async def test_comment_delete_invalidates_cache(
 def test_enrich_comment_adds_markdown_body():
     result = _enrich_comment({"actor": "u", "comment_html": "<p>a</p><ul><li><p>b</p></li></ul>"})
     assert result["body_markdown"] == "a\n\n- b"
-    assert result["body_text"] == "ab"  # unchanged for existing --json consumers
 
 
 def test_comment_columns_html_swaps_body_column():
@@ -344,3 +343,33 @@ def test_comment_columns_html_swaps_body_column():
     assert comment_columns() == COMMENT_COLUMNS
     keys = [k for k, _ in comment_columns("html")]
     assert "comment_html" in keys and "body_markdown" not in keys
+
+
+def test_enrich_comment_carries_the_text_once_and_decoded():
+    result = _enrich_comment(
+        {
+            "comment_html": "<p>a <code>&lt;div&gt;</code> &amp; more</p>",
+            "comment_stripped": "a <div> & more",
+        }
+    )
+    assert result["body_markdown"] == "a `<div>` & more"
+    assert "body_text" not in result
+    assert "comment_stripped" not in result
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '<a href="https://x">see https://y</a>',
+        '<a href="https://x">\nhttps://y</a>',
+        '<img alt="from https://y" src="a1">',
+    ],
+)
+def test_body_to_html_never_links_inside_a_link_or_a_tag(body):
+    assert _body_to_html(body) == f"<p>{body.replace(chr(10), '<br/>')}</p>"
+
+
+def test_body_to_html_still_links_after_an_existing_anchor():
+    assert _body_to_html('<a href="https://x">x</a> and https://y') == (
+        '<p><a href="https://x">x</a> and <a href="https://y">https://y</a></p>'
+    )

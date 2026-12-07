@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import re
 from typing import Annotated, Literal
 
 import cyclopts
 from cyclopts import Parameter
 from loguru import logger
 from plane.errors import PlaneError
+from rich.markup import escape
 from rich.text import Text
 
-from planecli.api.async_sdk import create_client, run_sdk
+from planecli.api.async_sdk import create_client, run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.formatters import output, output_single
 from planecli.utils.colors import PRIORITY_COLORS, colorize, lighten_hex
@@ -27,6 +29,57 @@ from planecli.utils.resolve import (
     resolve_work_item_async,
 )
 
+# A description that opens with a block tag is editor HTML already.
+_BLOCK_HTML = re.compile(r"<(p|h[1-6]|ul|ol|div|table|pre|blockquote|hr|img|figure)[\s/>]", re.I)
+
+
+async def _partial_create(
+    workspace: str, project_id: str, data: dict, step: str, error: Exception
+):
+    """The error for a step that failed after wi create had already created the item."""
+    from planecli.cache import cached_list_projects
+    from planecli.exceptions import APIError
+
+    try:
+        projects = await cached_list_projects(workspace)
+        identifier = next(p["identifier"] for p in projects if p["id"] == project_id)
+        label = f"{identifier}-{data['sequence_id']}"
+    except Exception:  # naming the item must not hide that it exists
+        label = f"#{data.get('sequence_id')}"
+    reason = (getattr(error, "message", None) or str(error)).rstrip(".")
+    return APIError(
+        f"Work item {label} ({data['id']}) was created, but {step} failed: {reason}. "
+        "Do not run create again; finish this step on the existing item."
+    )
+
+
+def _description_html(text: str) -> str:
+    """The editor HTML for a --description value: HTML as given, else from Markdown."""
+    from planecli.utils.markdown_html import markdown_to_html
+
+    stripped = text.strip()
+    return stripped if _BLOCK_HTML.match(stripped) else markdown_to_html(text)
+
+
+def _unwrap_div(html: str) -> str:
+    """Drop bare div wrappers around the whole description.
+
+    The server returns a description inside one; appending after it and saving
+    would nest one level deeper each time.
+    """
+    html = html.strip()
+    while html.startswith("<div>"):
+        depth = 0
+        for tag in re.finditer(r"<(/?)div\b[^>]*>", html):
+            depth += -1 if tag[1] else 1
+            if depth == 0:
+                break
+        if depth != 0 or tag.end() != len(html):
+            break
+        html = html[len("<div>") : tag.start()].strip()
+    return html
+
+
 wi_app = cyclopts.App(
     name=["work-item", "wi", "issues", "issue"],
     help="Manage work items (issues).",
@@ -39,6 +92,13 @@ WI_COLUMNS = [
     ("state_detail_name", "State"),
     ("assignee_names", "Assignees"),
     ("created_at", "Created"),
+]
+
+
+# Search hits carry no priority, state, assignees or dates.
+SEARCH_COLUMNS = [
+    ("sequence_id", "ID"),
+    ("name", "Title"),
 ]
 
 
@@ -420,7 +480,8 @@ async def list_(
                         raise result
                     console.print(
                         f"[yellow]Warning: Failed to fetch "
-                        f"{proj_dict.get('identifier', proj_dict['id'])}: {result}[/]"
+                        f"{escape(str(proj_dict.get('identifier', proj_dict['id'])))}: "
+                        f"{escape(str(result))}[/]"
                     )
                     continue
                 data.extend(result)
@@ -641,9 +702,9 @@ async def show(
             if rows:
                 output(rows, columns, title=title)
             elif rows == []:
-                console.print(f"{title}: (none)")
+                console.print(f"{escape(str(title))}: (none)")
             else:  # None -> fetch failed
-                console.print(f"{title}: (failed to load)")
+                console.print(f"{escape(str(title))}: (failed to load)")
 
 
 async def _secondary(what: str, coro):
@@ -658,6 +719,15 @@ async def _secondary(what: str, coro):
     except (PlaneError, PlaneCLIError) as exc:
         logger.warning("Failed to fetch {}: {}", what, exc)
         return None  # signal failure, do NOT abort
+
+
+def _require_images(paths: list[str] | None) -> list[str] | None:
+    """Check every --image path before anything is sent to Plane."""
+    if not paths:
+        return paths
+    from planecli.commands.attachments import require_file
+
+    return [require_file(p) for p in paths]
 
 
 @wi_app.command(alias="new")
@@ -703,7 +773,8 @@ async def create(
     estimate
         Story point estimate.
     description
-        Work item description (plain text).
+        Work item description in Markdown, converted to HTML. A value that opens
+        with a block HTML tag (p, h2, ul, table, ...) is stored as given.
     image
         Image file path to embed in the description (repeatable). The image is
         uploaded as an attachment and an img tag is appended to the description.
@@ -718,6 +789,7 @@ async def create(
 
     start_date = _validate_date(start_date, "--start-date")
     target_date = _validate_date(target_date, "--target-date")
+    image = _require_images(image)
 
     try:
         client = get_client()
@@ -739,8 +811,8 @@ async def create(
 
         create_data = CreateWorkItem(name=title)
 
-        if description and not image:
-            create_data.description_html = f"<p>{description}</p>"
+        if description is not None:
+            create_data.description_html = _description_html(description)
 
         if start_date:
             create_data.start_date = start_date
@@ -796,7 +868,11 @@ async def create(
             if label_ids:
                 create_data.labels = label_ids
 
-        item = await run_sdk(client.work_items.create, workspace, project_id, create_data)
+        # Before the create: an unknown module must not leave a half-done item.
+        if module:
+            module_data = await resolve_module_async(module, client, workspace, project_id)
+
+        item = await run_sdk_once(client.work_items.create, workspace, project_id, create_data)
         data = _enrich_work_item(item.model_dump())
 
         # Invalidate work items cache for this project
@@ -806,32 +882,40 @@ async def create(
 
         # Add to module if specified
         if module:
-            module_data = await resolve_module_async(module, client, workspace, project_id)
-            await run_sdk(
-                client.modules.add_work_items,
-                workspace, project_id, module_data["id"], [data["id"]],
-            )
+            try:
+                await run_sdk_once(
+                    client.modules.add_work_items,
+                    workspace, project_id, module_data["id"], [data["id"]],
+                )
+            except Exception as e:
+                step = f"adding it to module '{module_data.get('name', module)}'"
+                raise await _partial_create(workspace, project_id, data, step, e) from e
 
         # Embed images: upload each, then append <img> tags to the description
         # (set here, not in create, because uploads need the issue to exist).
         if image:
-            from plane.models.work_items import UpdateWorkItem
+            try:
+                from plane.models.work_items import UpdateWorkItem
 
-            from planecli.commands.attachments import embed_html, upload_embed_image
+                from planecli.commands.attachments import embed_html, upload_embed_image
 
-            parts = [f"<p>{description}</p>"] if description else []
-            for path in image:
-                asset_id = await upload_embed_image(
-                    client, workspace, project_id, data["id"], path, force=force
+                parts = [create_data.description_html or ""]
+                for path in image:
+                    asset_id = await upload_embed_image(
+                        client, workspace, project_id, data["id"], path, force=force
+                    )
+                    parts.append(embed_html(asset_id))
+                await run_sdk(
+                    client.work_items.update,
+                    workspace, project_id, data["id"],
+                    UpdateWorkItem(description_html="".join(parts)),
                 )
-                parts.append(embed_html(asset_id))
-            await run_sdk(
-                client.work_items.update,
-                workspace, project_id, data["id"],
-                UpdateWorkItem(description_html="".join(parts)),
-            )
-            data["description_html"] = "".join(parts)
-            data = _enrich_work_item(data)
+                data["description_html"] = "".join(parts)
+                data = _enrich_work_item(data)
+            except Exception as e:
+                raise await _partial_create(
+                    workspace, project_id, data, "embedding the images", e
+                ) from e
 
     except PlaneError as e:
         raise handle_api_error(e)
@@ -883,7 +967,9 @@ async def update(
     estimate
         Story point estimate.
     description
-        New description (plain text).
+        New description (replaces the old one), in Markdown, converted to HTML. A
+        value that opens with a block HTML tag (p, h2, ul, table, ...) is stored
+        as given.
     image
         Image file path to embed in the description (repeatable). Uploaded as
         an attachment and appended to the existing description, or to the new
@@ -899,6 +985,7 @@ async def update(
 
     start_date = _validate_date(start_date, "--start-date")
     target_date = _validate_date(target_date, "--target-date")
+    image = _require_images(image)
 
     try:
         client = get_client()
@@ -924,8 +1011,10 @@ async def update(
         if image:
             from planecli.commands.attachments import embed_html, upload_embed_image
 
-            parts = [f"<p>{description}</p>"] if description else [
-                item_data.get("description_html") or ""
+            parts = [
+                _description_html(description)
+                if description is not None
+                else _unwrap_div(item_data.get("description_html") or "")
             ]
             for path in image:
                 asset_id = await upload_embed_image(
@@ -934,8 +1023,8 @@ async def update(
                 parts.append(embed_html(asset_id))
             update_data.description_html = "".join(parts)
 
-        if description and not image:
-            update_data.description_html = f"<p>{description}</p>"
+        if description is not None and not image:
+            update_data.description_html = _description_html(description)
 
         if priority:
             priority_map = {"0": "none", "1": "urgent", "2": "high", "3": "medium", "4": "low"}
@@ -1062,7 +1151,7 @@ async def delete(
     except PlaneError as e:
         raise handle_api_error(e)
 
-    console.print(f"[green]Work item '{item_name}' deleted.[/]")
+    console.print(f"[green]Work item '{escape(str(item_name))}' deleted.[/]")
 
 
 @wi_app.command
@@ -1074,7 +1163,7 @@ async def search(
     limit: Annotated[int, Parameter(alias="-l")] = 20,
     json: bool = False,
 ) -> None:
-    """Search work items by text.
+    """Search work items by title, project identifier or number.
 
     Parameters
     ----------
@@ -1083,7 +1172,7 @@ async def search(
     project
         Limit search to a specific project.
     sort
-        Sort by: created (default), updated.
+        Not applied: search hits carry no dates.
     limit
         Maximum results to show.
     """
@@ -1091,22 +1180,32 @@ async def search(
         client = get_client()
         workspace = get_workspace()
 
-        result = await run_sdk(client.work_items.search, workspace, query)
-        results_data = result.model_dump() if hasattr(result, "model_dump") else result
+        # Plane reads `search`; the SDK sends only `q`, which some versions ignore.
+        params = {"search": query, "q": query, "limit": max(limit, 1)}
+        project_id = None
+        if project is not None:
+            project_id = await _resolve_project_id_async(project)
+            params |= {"project_id": project_id, "workspace_search": "false"}
 
-        # Extract work items from search results
-        items = []
-        if isinstance(results_data, dict):
-            items = results_data.get("results", [])
-        elif isinstance(results_data, list):
-            items = results_data
-
-        data = [_enrich_work_item(i if isinstance(i, dict) else i.model_dump()) for i in items]
+        # NOTE: raw _get, the SDK's search cannot send `search` or `limit` (ADR-0003).
+        result = await run_sdk(
+            client.work_items._get, f"{workspace}/work-items/search", params=params
+        )
     except PlaneError as e:
         raise handle_api_error(e)
 
-    data = data[:limit]
-    output(data, WI_COLUMNS, title=f"Search Results: '{query}'", as_json=json)
+    data = []
+    for hit in result.get("issues", []):
+        if project_id and hit.get("project_id") != project_id:
+            continue
+        identifier = hit.get("project__identifier")
+        if identifier:
+            hit = {**hit, "sequence_id": f"{identifier}-{hit.get('sequence_id')}"}
+        data.append(hit)
+
+    output(
+        data[: max(limit, 0)], SEARCH_COLUMNS, title=f"Search Results: '{query}'", as_json=json
+    )
 
 
 @wi_app.command
@@ -1154,4 +1253,4 @@ async def assign(
         raise handle_api_error(e)
 
     user_name = user.get("display_name") or user.get("first_name", "user")
-    console.print(f"[green]Work item assigned to {user_name}.[/]")
+    console.print(f"[green]Work item assigned to {escape(str(user_name))}.[/]")

@@ -21,8 +21,9 @@ from typing import Annotated
 import cyclopts
 from cyclopts import Parameter
 from plane.errors import PlaneError
+from rich.markup import escape
 
-from planecli.api.async_sdk import paginate_all_async, run_sdk
+from planecli.api.async_sdk import paginate_all_async, run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.exceptions import APIError, ValidationError
 from planecli.formatters import console, output, output_single
@@ -161,7 +162,7 @@ async def create(
         if description:
             issue.description_html = f"<p>{html.escape(description)}</p>"
 
-        item = await run_sdk(
+        item = await run_sdk_once(
             client.intake.create, workspace, project_id, CreateIntakeWorkItem(issue=issue)
         )
         data = _enrich_intake(item.model_dump())
@@ -286,7 +287,7 @@ async def delete(
     except PlaneError as e:
         raise handle_api_error(e)
 
-    console.print(f"[green]Intake item {issue_id} deleted.[/]")
+    console.print(f"[green]Intake item {escape(str(issue_id))} deleted.[/]")
 
 
 
@@ -319,6 +320,12 @@ async def enabled(
     if json:
         output_single(data, INTAKE_ENABLED_FIELDS, title="Intake Status", as_json=True)
     elif is_enabled:
-        console.print(f"[green]Intake is enabled[/] for {data['project']} (ID: {proj['id']})")
+        console.print(
+            f"[green]Intake is enabled[/] for {escape(str(data['project']))} (ID: "
+            f"{escape(str(proj['id']))})"
+        )
     else:
-        console.print(f"[yellow]Intake is NOT enabled[/] for {data['project']} (ID: {proj['id']})")
+        console.print(
+            f"[yellow]Intake is NOT enabled[/] for {escape(str(data['project']))} (ID: "
+            f"{escape(str(proj['id']))})"
+        )

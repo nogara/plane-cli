@@ -564,7 +564,7 @@ async def resolve_user_async(
         raise ResourceNotFoundError("User", query)
 
     for m in members:
-        if m.get("email", "").lower() == query.lower():
+        if (m.get("email") or "").lower() == query.lower():
             return m
 
     def user_name(u: dict) -> str:

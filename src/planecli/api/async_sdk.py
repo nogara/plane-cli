@@ -52,7 +52,19 @@ def _log_retry(retry_state: RetryCallState) -> None:
     reraise=True,
 )
 async def run_sdk(fn: Any, *args: Any, **kwargs: Any) -> Any:
-    """Run a sync SDK function in a thread pool with concurrency limiting and retry."""
+    """Run a sync SDK function in a thread pool with concurrency limiting and retry.
+
+    For reads and for writes that are safe to repeat. POSTs use ``run_sdk_once``.
+    """
+    return await run_sdk_once(fn, *args, **kwargs)
+
+
+async def run_sdk_once(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    """Like ``run_sdk`` without the retry, for non-idempotent POSTs.
+
+    A 429 or 5xx does not prove the server did nothing, so repeating a create
+    can duplicate it.
+    """
     async with _api_semaphore:
         return await asyncio.to_thread(fn, *args, **kwargs)
 

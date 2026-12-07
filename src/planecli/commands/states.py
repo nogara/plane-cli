@@ -7,8 +7,9 @@ from typing import Annotated
 import cyclopts
 from cyclopts import Parameter
 from plane.errors import PlaneError
+from rich.markup import escape
 
-from planecli.api.async_sdk import paginate_all_async, run_sdk
+from planecli.api.async_sdk import paginate_all_async, run_sdk, run_sdk_once
 from planecli.api.client import get_client, get_workspace, handle_api_error
 from planecli.formatters import output, output_single
 from planecli.utils.resolve import resolve_project_async, resolve_state_async
@@ -177,7 +178,7 @@ async def create(
         if group:
             create_data.group = group.lower()
 
-        state = await run_sdk(client.states.create, workspace, project_id, create_data)
+        state = await run_sdk_once(client.states.create, workspace, project_id, create_data)
         data = state.model_dump()
 
         from planecli.cache import invalidate_resource
@@ -287,4 +288,4 @@ async def delete(
     except PlaneError as e:
         raise handle_api_error(e)
 
-    console.print(f"[green]State '{state_name}' deleted.[/]")
+    console.print(f"[green]State '{escape(str(state_name))}' deleted.[/]")

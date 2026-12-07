@@ -26,6 +26,8 @@ The contract:
 - Every read/mutate command accepts `json: bool = False` and passes `as_json=json` to the formatter. When `--json` is set, structured JSON is written to **stdout**.
 - Because the table is on stderr, `planecli wi ls -p Frontend --json 2>/dev/null | jq …` yields exactly the JSON, nothing else.
 
+A comment in JSON carries its text as `comment_html` (as stored) and `body_markdown` (readable, entities decoded), and no other copy: neither the API's `comment_stripped` nor a `body_text`.
+
 **Global flags are stripped before parsing.** Two flags are not owned by cyclopts and are handled in `app.py::main()` by editing `sys.argv` *before* `app()` runs:
 
 - `--verbose` / `-v` — raises log verbosity (logs also go to stderr, keeping stdout clean).
