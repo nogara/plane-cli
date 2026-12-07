@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from typing import Any, Collection, Iterator
+from urllib.parse import quote
 
 _BETWEEN_TAGS = re.compile(r">\s*\n\s*<")
 _PRE = re.compile(r"(<pre[\s>].*?</pre>)", re.DOTALL)
@@ -26,9 +27,18 @@ _URL = re.compile(
     r"(?:[A-Za-z][A-Za-z0-9+.-]*://|\bwww\.|\bmailto:"
     r"|(?<![\w-])(?:[\w-]+\.)+[A-Za-z]{2,}(?::\d+)?[/?#])\S*"
 )
-# A bare URL that gets linked, and the trailing punctuation that is the sentence's.
-_HTTP_URL = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&()*+,;=%]+")
-_URL_TRAIL = ".,;:!?)]}。，；：！？）】、"
+# A bare URL that gets linked: URL punctuation in ASCII, and any other non-ASCII
+# character except space, invisible characters and the quotes, brackets and CJK
+# punctuation of the surrounding prose. _URL above matches all of these and more.
+_HTTP_URL = re.compile(
+    r"https?://(?:[A-Za-z0-9\-._~:/?#\[\]@!$&()*+,;=%]"
+    r"|[^\x00-\x9f\s\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff"
+    r"«»“”„。、，．；：！？（）［］｛｝【】〔〕〈〉《》「」『』])+"
+)
+# Trailing punctuation is the sentence's, and so is a closing bracket with no partner.
+_URL_TRAIL = ".,;:!?)]}…‘’"
+_BRACKETS = {")": "(", "]": "[", "}": "{"}
+_NON_ASCII = re.compile(r"[^\x00-\x7f]+")
 # Text that opens with a block tag is editor HTML already.
 _BLOCK_HTML = re.compile(r"<(p|h[1-6]|ul|ol|div|table|pre|blockquote|hr|img|figure)[\s/>]", re.I)
 # Raw HTML elements whose text must stay as written.
@@ -96,6 +106,16 @@ def _link(token: Any, links: list[tuple[int, str, str]]) -> list[Any]:
     return [*out, text(token.content[done:])] if out else [token]
 
 
+def _trim_url(url: str) -> str:
+    """The URL without the punctuation that follows it in the sentence."""
+    while url[-1] in _URL_TRAIL:
+        opener = _BRACKETS.get(url[-1])
+        if opener and url.count(opener) >= url.count(url[-1]):
+            break
+        url = url[:-1]
+    return url
+
+
 def _links(
     text: str, projects: Collection[str], browse_url: str, link_urls: bool
 ) -> list[tuple[int, str, str]]:
@@ -105,8 +125,10 @@ def _links(
     ]
     if link_urls:
         for match in _HTTP_URL.finditer(text):
-            url = match[0].rstrip(_URL_TRAIL)
-            links.append((match.start(), url, url))
+            url = _trim_url(match[0])
+            # Only non-ASCII is encoded: the ASCII in the URL stays as typed.
+            href = _NON_ASCII.sub(lambda m: quote(m[0]), url)
+            links.append((match.start(), url, href))
     return sorted(links)
 
 

@@ -80,6 +80,48 @@ async def test_comment_body_links_bare_urls_only_in_prose(body, expected):
     assert await _posted(body) == expected
 
 
+def _linked(url: str, href: str | None = None) -> str:
+    return f'<a href="{href or url}">{url}</a>'
+
+
+_WIKI = "https://en.wikipedia.org/wiki/Foo_(bar)"
+_SP = "https://pt.wikipedia.org/wiki/São_Paulo"
+_SP_HREF = "https://pt.wikipedia.org/wiki/S%C3%A3o_Paulo"
+
+
+@pytest.mark.parametrize(
+    "body, expected",
+    [
+        # balanced brackets belong to the URL, the sentence's do not
+        (_WIKI, f"<p>{_a(_WIKI)}</p>"),
+        (f"(see {_WIKI}).", f"<p>(see {_a(_WIKI)}).</p>"),
+        ("(see https://x.io/a_(b))", f"<p>(see {_a('https://x.io/a_(b)')})</p>"),
+        ("[at https://x.io/?q[0]]", f"<p>[at {_a('https://x.io/?q[0]')}]</p>"),
+        # non-ASCII: written as typed, percent-encoded in href
+        (_SP, f"<p>{_linked(_SP, _SP_HREF)}</p>"),
+        (
+            "https://x.io/ação?q=é%20#fim.",
+            f"<p>{_linked('https://x.io/ação?q=é%20#fim', 'https://x.io/a%C3%A7%C3%A3o?q=%C3%A9%20#fim')}.</p>",
+        ),
+        # punctuation around a non-ASCII URL stays out
+        *[
+            (f"{_SP}{mark}", f"<p>{_linked(_SP, _SP_HREF)}{mark}</p>")
+            for mark in [*".,;:!?。，；：！？）】、」』》…’", "”"]
+        ],
+        (f"（{_SP}）下一条", f"<p>（{_linked(_SP, _SP_HREF)}）下一条</p>"),
+        (f"“{_SP}” «{_SP}»", f"<p>“{_linked(_SP, _SP_HREF)}” «{_linked(_SP, _SP_HREF)}»</p>"),
+        (f"{_SP}\u200bfim", f"<p>{_linked(_SP, _SP_HREF)}\u200bfim</p>"),
+        # explicit links and code are left alone
+        (f"[a (b)]({_WIKI})", f'<p><a href="{_WIKI}">a (b)</a></p>'),
+        (f"[ç]({_SP})", f'<p><a href="{_SP_HREF}">ç</a></p>'),
+        (f"`{_SP}_(x)`", f"<p><code>{_SP}_(x)</code></p>"),
+        (f"```\n{_SP}_(x)\n```", f"<pre><code>{_SP}_(x)\n</code></pre>"),
+    ],
+)
+async def test_comment_body_links_the_whole_url(body, expected):
+    assert await _posted(body) == expected
+
+
 @pytest.mark.parametrize(
     "body",
     [
