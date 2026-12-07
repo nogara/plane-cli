@@ -1,12 +1,13 @@
-"""Convert Markdown written for a document into the HTML Plane's editor stores.
+"""Convert Markdown written for Plane into the HTML its editor stores.
 
-Documents are long-form: headings, lists, tables and code blocks matter, so
-they go through a CommonMark parser instead of the paragraph-only
-``body_to_html`` used for comments. ``html_to_markdown`` is the reverse.
+The API stores HTML verbatim and parses no Markdown, so documents, work item
+descriptions and comments are converted here by a CommonMark parser.
+``html_to_markdown`` is the reverse.
 
-Work item identifiers (ABC-123) of known projects can be turned into links to
-the web app. This happens on the parsed tokens, so code, links and raw HTML are
-never rewritten. Only the project prefix is checked, not that the number exists.
+Work item identifiers (ABC-123) of known projects, and bare http(s) URLs, can be
+turned into links. This happens on the parsed tokens, so code, links and raw HTML
+are never rewritten. Only the project prefix is checked, not that the number
+exists.
 """
 
 from __future__ import annotations
@@ -25,6 +26,11 @@ _URL = re.compile(
     r"(?:[A-Za-z][A-Za-z0-9+.-]*://|\bwww\.|\bmailto:"
     r"|(?<![\w-])(?:[\w-]+\.)+[A-Za-z]{2,}(?::\d+)?[/?#])\S*"
 )
+# A bare URL that gets linked, and the trailing punctuation that is the sentence's.
+_HTTP_URL = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&()*+,;=%]+")
+_URL_TRAIL = ".,;:!?)]}。，；：！？）】、"
+# Text that opens with a block tag is editor HTML already.
+_BLOCK_HTML = re.compile(r"<(p|h[1-6]|ul|ol|div|table|pre|blockquote|hr|img|figure)[\s/>]", re.I)
 # Raw HTML elements whose text must stay as written.
 _RAW_TAG = re.compile(r"<(/?)(?:a|code|pre)(?=[\s>/])", re.IGNORECASE)
 
@@ -70,8 +76,8 @@ def work_item_prefixes(text: str) -> set[str]:
     }
 
 
-def _link(token: Any, projects: Collection[str], browse_url: str) -> list[Any]:
-    """Split a text token around the identifiers of known projects."""
+def _link(token: Any, links: list[tuple[int, str, str]]) -> list[Any]:
+    """Split a text token around the (start, text, href) links found in it."""
     from markdown_it.token import Token
 
     def text(content: str) -> Any:
@@ -79,24 +85,42 @@ def _link(token: Any, projects: Collection[str], browse_url: str) -> list[Any]:
 
     out: list[Any] = []
     done = 0
-    for match in _identifiers(token.content):
-        if match[1] not in projects:
-            continue
+    for start, label, href in links:
         out += [
-            text(token.content[done : match.start()]),
-            Token("link_open", "a", 1, attrs={"href": f"{browse_url}{match[0]}/"}),
-            text(match[0]),
+            text(token.content[done:start]),
+            Token("link_open", "a", 1, attrs={"href": href}),
+            text(label),
             Token("link_close", "a", -1),
         ]
-        done = match.end()
+        done = start + len(label)
     return [*out, text(token.content[done:])] if out else [token]
 
 
-def markdown_to_html(text: str, *, projects: Collection[str] = (), browse_url: str = "") -> str:
+def _links(
+    text: str, projects: Collection[str], browse_url: str, link_urls: bool
+) -> list[tuple[int, str, str]]:
+    """The links to make in a run of prose, in order."""
+    links = [
+        (m.start(), m[0], f"{browse_url}{m[0]}/") for m in _identifiers(text) if m[1] in projects
+    ]
+    if link_urls:
+        for match in _HTTP_URL.finditer(text):
+            url = match[0].rstrip(_URL_TRAIL)
+            links.append((match.start(), url, url))
+    return sorted(links)
+
+
+def markdown_to_html(
+    text: str,
+    *,
+    projects: Collection[str] = (),
+    browse_url: str = "",
+    link_urls: bool = False,
+) -> str:
     """CommonMark with tables and strikethrough to compact HTML; empty text: one empty paragraph.
 
     An identifier whose prefix is in ``projects`` becomes a link to
-    ``browse_url`` followed by the identifier.
+    ``browse_url`` followed by the identifier. ``link_urls`` links bare URLs.
     """
     if not text.strip():
         return "<p></p>"
@@ -111,10 +135,21 @@ def markdown_to_html(text: str, *, projects: Collection[str] = (), browse_url: s
             if token.type == "softbreak":
                 # A newline between two tags would be dropped below, gluing words.
                 token.type, token.content = "text", " "
-            children += _link(token, projects, browse_url) if prose and projects else [token]
+            if prose:
+                children += _link(token, _links(token.content, projects, browse_url, link_urls))
+            else:
+                children.append(token)
         block.children = children
     html = md.renderer.render(tokens, md.options, env).strip()
     # Newlines between block tags are not content; the editor would keep some
     # of them as stray whitespace. Code blocks keep theirs.
     parts = _PRE.split(html)
     return "".join(p if p.startswith("<pre") else _BETWEEN_TAGS.sub("><", p) for p in parts)
+
+
+def editor_html(text: str, *, link_urls: bool = False) -> str:
+    """The editor HTML for text a user typed: block HTML as given, else from Markdown."""
+    stripped = text.strip()
+    if _BLOCK_HTML.match(stripped):
+        return stripped
+    return markdown_to_html(text, link_urls=link_urls)

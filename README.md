@@ -270,7 +270,7 @@ planecli intake enabled Frontend --json
 # List comments on a work item (bodies shown as Markdown; --format html for the raw HTML)
 planecli comment ls ABC-123
 
-# Add a comment
+# Add a comment (the body is Markdown; a body that opens with a block HTML tag is stored as given)
 planecli comment create ABC-123 --body "Fixed in PR #456"
 
 # Update a comment

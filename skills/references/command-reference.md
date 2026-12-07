@@ -351,6 +351,9 @@ planecli comment update COMMENT_ID --issue ISSUE --body "TEXT" [--project/-p PRO
 planecli comment delete COMMENT_ID --issue ISSUE [--project/-p PROJECT]
 ```
 
+`--body` is Markdown, converted to HTML (a single newline is a space; bare URLs are
+linked, `ABC-123` is not). A body that opens with a block HTML tag is stored as given.
+
 `--limit` (default 50) selects the **most recent** N comments, still rendered
 oldest → newest — not the first N chronologically. A limit of `0` or a negative
 value returns no comments (consistent with the `[:limit]` semantics used elsewhere,
